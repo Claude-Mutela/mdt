@@ -3,6 +3,11 @@ import { indexEntities } from '@adonisjs/core'
 import { defineConfig } from '@adonisjs/core/app'
 import { generateRegistry } from '@tuyau/core/hooks'
 
+// @adonisjs/assembler 8.5+ added CodeGen to the init hook parent union before current hook packages updated their types
+type InitHook = NonNullable<
+  NonNullable<Parameters<typeof defineConfig>[0]['hooks']>['init']
+>[number]
+
 export default defineConfig({
   /*
   |--------------------------------------------------------------------------
@@ -129,9 +134,9 @@ export default defineConfig({
     init: [
       indexEntities({
         transformers: { enabled: true, withSharedProps: true },
-      }),
-      indexPages({ framework: 'react' }),
-      generateRegistry(),
+      }) as unknown as InitHook,
+      indexPages({ framework: 'react' }) as unknown as InitHook,
+      generateRegistry() as unknown as InitHook,
     ],
     buildStarting: [() => import('@adonisjs/vite/build_hook')],
   },

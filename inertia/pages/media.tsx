@@ -140,11 +140,11 @@ const Media: React.FC<{ videos?: Video[]; galleryImages?: GalleryImage[] }> = ({
 
       <div className="min-h-screen bg-[#F8F6F2] text-[#1C1917]">
         {/* Hero — 2 columns on desktop (white block) */}
-        <section className="bg-white border-b border-[#E6E0D6] py-12 sm:py-16 lg:py-20">
+        <section className="bg-white border-b border-[#E6E0D6] pt-6 pb-8 sm:pt-8 sm:pb-10 lg:pt-8 lg:pb-10">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
               {/* Left column: editorial intro */}
-              <div className="lg:col-span-6 space-y-5">
+              <div className="lg:col-span-6 space-y-4">
                 <div className="flex items-center gap-3">
                   <span className="h-px w-8 bg-[#C35100]" aria-hidden="true" />
                   <span className="text-[13px] font-semibold uppercase tracking-[0.14em] text-[#9A3412]">
@@ -164,7 +164,7 @@ const Media: React.FC<{ videos?: Video[]; galleryImages?: GalleryImage[] }> = ({
                   en images.
                 </p>
 
-                <div className="flex flex-wrap items-center gap-3 pt-2">
+                <div className="flex flex-wrap items-center gap-3 pt-1">
                   <Link
                     href="/allContent"
                     className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-lg bg-[#C35100] text-white text-[14px] font-semibold hover:bg-[#9A3412] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100]/50"
@@ -187,7 +187,7 @@ const Media: React.FC<{ videos?: Video[]; galleryImages?: GalleryImage[] }> = ({
                   <button
                     type="button"
                     onClick={() => openVideo(featuredVideo)}
-                    className="group block w-full text-left rounded-xl border border-[#E6E0D6] bg-[#F8F6F2] p-3 sm:p-4 transition-colors hover:border-[#C35100]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100]"
+                    className="group block w-full text-left rounded-xl border border-[#E6E0D6] bg-[#F8F6F2] p-2.5 sm:p-3 transition-colors hover:border-[#C35100]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100]"
                     aria-label={`Regarder le dernier culte : ${formatTitle(featuredVideo.title)}`}
                   >
                     <div className="relative aspect-video w-full overflow-hidden rounded-lg bg-[#EAE4DA]">
@@ -211,7 +211,7 @@ const Media: React.FC<{ videos?: Video[]; galleryImages?: GalleryImage[] }> = ({
                       )}
                     </div>
 
-                    <div className="pt-4 px-1 space-y-1.5">
+                    <div className="pt-3 px-1 space-y-1">
                       <p className="text-[13px] font-semibold text-[#9A3412] uppercase tracking-[0.08em]">
                         Dernier culte
                       </p>
@@ -252,7 +252,7 @@ const Media: React.FC<{ videos?: Video[]; galleryImages?: GalleryImage[] }> = ({
         </section>
 
         {/* Latest Videos Section — warm neutral #F8F6F2 */}
-        <section className="py-16 sm:py-20 bg-[#F8F6F2]">
+        <section className="py-12 sm:py-14 bg-[#F8F6F2]">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-[#E3DDD3]">
               <div className="space-y-1.5">

@@ -1,5 +1,6 @@
 import { Head, useForm, router } from '@inertiajs/react'
 import { useState, useRef } from 'react'
+import { toast } from 'sonner'
 import AdminLayout from '../../layouts/admin'
 import Pagination from '../../components/Pagination'
 import CloudinaryImage from '../../components/CloudinaryImage'
@@ -121,8 +122,20 @@ export default function AdminGalerie({
     return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i]
   }
 
+  const MAX_UPLOAD_BYTES = 35 * 1024 * 1024
+
   function handleAddPhotoFiles(newFilesList: FileList | File[]) {
-    const newFiles = Array.from(newFilesList).filter((file) => file.type.startsWith('image/'))
+    const validImages = Array.from(newFilesList).filter((file) => file.type.startsWith('image/'))
+    if (validImages.length === 0) return
+
+    const oversized = validImages.filter((f) => f.size > MAX_UPLOAD_BYTES)
+    if (oversized.length > 0) {
+      toast.error(
+        `Taille maximale dépassée (35 Mo max) : ${oversized.map((f) => f.name).join(', ')}`
+      )
+    }
+
+    const newFiles = validImages.filter((f) => f.size <= MAX_UPLOAD_BYTES)
     if (newFiles.length === 0) return
 
     setSelectedPhotoFiles((prev) => {
@@ -231,13 +244,19 @@ export default function AdminGalerie({
   // --- File Previews for Album / Single Edit ---
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>, type: 'album' | 'photo') {
     const file = e.target.files?.[0]
-    if (file) {
-      setPreviewUrl(URL.createObjectURL(file))
-      if (type === 'album') {
-        albumForm.setData('file', file)
-      } else {
-        photoForm.setData('file', file)
-      }
+    if (!file) return
+    if (file.size > MAX_UPLOAD_BYTES) {
+      toast.error(
+        `Le fichier "${file.name}" (${formatFileSize(file.size)}) dépasse la taille maximale de 35 Mo.`
+      )
+      e.target.value = ''
+      return
+    }
+    setPreviewUrl(URL.createObjectURL(file))
+    if (type === 'album') {
+      albumForm.setData('file', file)
+    } else {
+      photoForm.setData('file', file)
     }
   }
 
@@ -891,7 +910,7 @@ export default function AdminGalerie({
                           Cliquez pour choisir une couverture
                         </p>
                         <span className="text-[9px] text-slate-650 uppercase font-black tracking-widest">
-                          Max 5Mo · JPG, PNG, WEBP
+                          Max 35 Mo · JPG, PNG, WEBP
                         </span>
                       </>
                     )}
@@ -1131,6 +1150,9 @@ export default function AdminGalerie({
                           <p className="text-slate-400 text-xs font-bold text-center">
                             Cliquez pour changer la photo
                           </p>
+                          <span className="text-[9px] text-slate-500 uppercase font-black tracking-widest">
+                            Max 35 Mo · JPG, PNG, WEBP
+                          </span>
                         </>
                       )}
                       <input
@@ -1191,8 +1213,8 @@ export default function AdminGalerie({
                             <span className="text-primary underline">parcourez</span>
                           </p>
                           <p className="text-slate-500 text-xs mt-1">
-                            Vous pouvez sélectionner autant de photos que vous le souhaitez (JPG,
-                            PNG, WebP jusqu'à 30 Mo)
+                            Vous pouvez sélectionner plusieurs photos (JPG, PNG, WebP — Max 35 Mo
+                            par envoi)
                           </p>
                         </div>
                       </div>

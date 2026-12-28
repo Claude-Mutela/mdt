@@ -492,7 +492,7 @@ export default function AdminEvenements({
                       <span className="text-[11px] text-slate-400 mt-2 text-center px-4 truncate w-full">
                         {eventForm.data.urlImg
                           ? eventForm.data.urlImg.name
-                          : 'Cliquez pour uploader (JPG, PNG, WEBP)'}
+                          : 'Cliquez pour uploader (JPG, PNG, WEBP · Max 35 Mo)'}
                       </span>
                     </div>
 

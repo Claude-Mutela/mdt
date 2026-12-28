@@ -1,350 +1,773 @@
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useEffect, useRef } from 'react'
+import { Head, Link } from '@inertiajs/react'
 import {
   Search,
-  Video,
-  Image as ImageIcon,
-  Music,
+  Play,
+  Headphones,
   FileText,
-  Filter,
-  ChevronRight,
+  Image as ImageIcon,
+  ArrowLeft,
+  ArrowUpRight,
   ExternalLink,
+  X,
+  Film,
+  ChevronDown,
 } from 'lucide-react'
-import { Head } from '@inertiajs/react'
 import { getOptimizedCloudinaryUrl } from '~/utils/cloudinary'
-import type { MediaItem, MediaType } from '../../types'
-
 import {
   isYoutubeUrl,
+  getYoutubeVideoId,
   getYoutubeEmbedUrl,
   getVideoPlayUrl,
   getVideoThumbnail,
 } from '~/utils/youtube'
+import {
+  YOUTUBE_CHANNEL_URL,
+  sanitizeMediaUrl,
+  formatFrenchDate,
+  formatDuration,
+  formatTitle,
+  formatSpeaker,
+  handleThumbnailError,
+} from '~/utils/media'
+import PublicPagination from '~/components/PublicPagination'
+import type { MediaItem, MediaType } from '../../types'
 
-const MediaGridCard: React.FC<{ item: MediaItem; onSelect: (item: MediaItem) => void }> = ({
-  item,
-  onSelect,
-}) => {
-  const getBadgeColor = () => {
-    switch (item.type) {
-      case 'video':
-        return 'bg-red-500'
-      case 'audio':
-        return 'bg-blue-500'
-      case 'image':
-        return 'bg-emerald-500'
-      case 'document':
-        return 'bg-amber-500'
-      default:
-        return 'bg-slate-500'
-    }
+const ITEMS_PER_PAGE = 12
+
+const TYPE_META: Record<
+  MediaType,
+  {
+    pluralLabel: string
+    actionLabel: string
+    Icon: React.ComponentType<{ size?: number; className?: string }>
   }
+> = {
+  video: { pluralLabel: 'Vidéos', actionLabel: 'Regarder', Icon: Play },
+  audio: { pluralLabel: 'Audios', actionLabel: 'Écouter', Icon: Headphones },
+  document: { pluralLabel: 'Documents', actionLabel: 'Lire le document', Icon: FileText },
+  image: { pluralLabel: 'Images', actionLabel: "Voir l'image", Icon: ImageIcon },
+}
 
-  const getActionLabel = () => {
-    switch (item.type) {
-      case 'video':
-        return 'Regarder'
-      case 'audio':
-        return 'Écouter'
-      case 'image':
-        return 'Voir'
-      case 'document':
-        return 'Lire'
-      default:
-        return 'Ouvrir'
-    }
+const ORDERED_TYPES: MediaType[] = ['video', 'audio', 'document', 'image']
+
+function readInitialQueryParams(): {
+  q: string
+  type: MediaType | 'all'
+  cat: string
+  page: number
+} {
+  if (typeof window === 'undefined') {
+    return { q: '', type: 'all', cat: 'all', page: 1 }
   }
+  const params = new URLSearchParams(window.location.search)
+  const q = params.get('q') ?? ''
+  const rawType = params.get('type')
+  const type: MediaType | 'all' =
+    rawType && ORDERED_TYPES.includes(rawType as MediaType) ? (rawType as MediaType) : 'all'
+  const cat = params.get('cat') || 'all'
+  const parsedPage = Number.parseInt(params.get('page') || '1', 10)
+  const page = Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1
+  return { q, type, cat, page }
+}
 
+interface MediaGridCardProps {
+  item: MediaItem
+  eager?: boolean
+  onSelect: (item: MediaItem) => void
+}
+
+const MediaGridCard: React.FC<MediaGridCardProps> = ({ item, eager = false, onSelect }) => {
   const displayThumbnail = getVideoThumbnail(item.thumbnail, item.url)
+  const formattedTitle = formatTitle(item.title)
+  const formattedDate = formatFrenchDate(item.date)
+  const formattedSpeaker = formatSpeaker(item.speaker)
+  const formattedDuration = formatDuration(item.duration)
+  const typeInfo = TYPE_META[item.type] ?? TYPE_META.video
+  const TypeIcon = typeInfo.Icon
 
-  return (
-    <article
-      onClick={() => onSelect(item)}
-      className="group bg-white rounded-3xl overflow-hidden shadow-sm hover:shadow-xl border border-slate-100 transition-all flex flex-col h-full cursor-pointer"
-    >
-      <div className="relative aspect-video overflow-hidden bg-slate-100">
+  const isDocument = item.type === 'document'
+  const safeDocumentUrl = isDocument ? sanitizeMediaUrl(item.url) : null
+  const safePlayUrl = sanitizeMediaUrl(getVideoPlayUrl(item.thumbnail, item.url))
+  const isAvailable = isDocument ? Boolean(safeDocumentUrl) : Boolean(safePlayUrl)
+  const cardAriaLabel = `${typeInfo.actionLabel} : ${formattedTitle}`
+
+  const cardInner = (
+    <>
+      {/* 16:9 Thumbnail — discrete bottom-left format indicator only */}
+      <div className="relative aspect-video w-full overflow-hidden bg-[#EAE4DA] shrink-0">
         <img
-          src={getOptimizedCloudinaryUrl(displayThumbnail, 600)}
-          className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700"
-          alt={item.title}
-          onError={(e) => {
-            const target = e.currentTarget
-            if (target.src.includes('maxresdefault.jpg')) {
-              target.src = target.src.replace('maxresdefault.jpg', 'hqdefault.jpg')
-            }
-          }}
+          src={getOptimizedCloudinaryUrl(displayThumbnail, 640)}
+          alt={formattedTitle}
+          width={640}
+          height={360}
+          loading={eager ? 'eager' : 'lazy'}
+          fetchPriority={eager ? 'high' : undefined}
+          onError={handleThumbnailError}
+          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03] motion-reduce:transition-none motion-reduce:transform-none"
         />
-        <div
-          className={`absolute top-4 left-4 ${getBadgeColor()} text-white text-[10px] font-black px-3 py-1.5 rounded-lg uppercase tracking-widest shadow-lg`}
+        <span
+          className="absolute bottom-3 left-3 inline-flex items-center justify-center w-9 h-9 rounded-md bg-[#1C1917]/80 text-white transition-colors group-hover:bg-[#C35100]"
+          aria-hidden="true"
         >
-          {item.type}
-        </div>
-        {item.duration && (
-          <div className="absolute bottom-4 right-4 bg-black/60 backdrop-blur-md text-white text-[10px] font-bold px-2.5 py-1 rounded-md">
-            {item.duration}
-          </div>
+          <TypeIcon
+            size={15}
+            className={item.type === 'video' ? 'fill-current ml-0.5' : undefined}
+          />
+        </span>
+        {formattedDuration && (
+          <span className="absolute bottom-3 right-3 rounded-md bg-[#1C1917]/80 px-2 py-1 text-[13px] font-medium text-white tabular-nums leading-none">
+            {formattedDuration}
+          </span>
         )}
       </div>
-      <div className="p-8 flex flex-col flex-grow">
-        <div className="flex justify-between items-center mb-4">
-          <span className="text-primary font-bold text-[10px] uppercase tracking-widest">
-            {item.category}
+
+      {/* Metadata block */}
+      <div className="flex flex-col flex-1 p-5 min-w-0">
+        <div className="flex items-center justify-between gap-3">
+          <span className="inline-flex items-center shrink-0 whitespace-nowrap rounded-md border border-[#EED2BE] bg-[#FDF3EC] px-2.5 py-0.5 text-[13px] font-semibold text-[#9A3412] leading-[1.35]">
+            {item.category || 'Média'}
           </span>
-          <span className="text-slate-400 text-xs font-medium">{item.date}</span>
+          {formattedDate && (
+            <time className="text-[13px] text-[#57534E] tabular-nums whitespace-nowrap shrink-0">
+              {formattedDate}
+            </time>
+          )}
         </div>
-        <h3 className="text-xl font-bold font-serif text-slate-900 mb-6 leading-tight group-hover:text-primary transition-colors">
-          {item.title}
-        </h3>
-        {item.speaker && <p className="text-slate-500 text-sm font-medium mb-4">{item.speaker}</p>}
-        <div className="mt-auto pt-4 border-t border-slate-50 flex items-center justify-between">
-          <span className="text-xs text-slate-400">{item.size || 'Média HD'}</span>
-          <button className="flex items-center gap-2 text-sm font-black text-primary hover:gap-4 transition-all uppercase tracking-tighter">
-            {getActionLabel()}
-            <ChevronRight size={16} />
-          </button>
+
+        <h2
+          className="mt-3.5 mb-5 text-[1.0625rem] font-bold text-[#1C1917] leading-[1.35] tracking-[-0.01em] line-clamp-2 group-hover:text-[#9A3412] transition-colors"
+          title={formattedTitle}
+        >
+          {formattedTitle}
+        </h2>
+
+        <div className="mt-auto pt-3.5 border-t border-[#ECE7DF] flex items-center justify-between gap-3 min-w-0">
+          <p className="text-[13px] font-medium text-[#44403C] truncate" title={formattedSpeaker}>
+            {formattedSpeaker}
+          </p>
+          {isAvailable ? (
+            <span className="inline-flex items-center gap-1 shrink-0 whitespace-nowrap text-[13px] font-semibold text-[#9A3412] group-hover:text-[#1C1917] transition-colors">
+              <span>{typeInfo.actionLabel}</span>
+              {isDocument && <ArrowUpRight size={14} strokeWidth={2} aria-hidden="true" />}
+            </span>
+          ) : (
+            <span className="shrink-0 whitespace-nowrap text-[13px] font-medium text-[#57534E]">
+              Indisponible
+            </span>
+          )}
         </div>
       </div>
+    </>
+  )
+
+  const sharedCardClasses =
+    'group flex flex-col h-full w-full text-left rounded-xl border border-[#E6E0D6] bg-white overflow-hidden transition-colors duration-200 hover:border-[#C35100]/55 touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100]'
+
+  if (!isAvailable) {
+    return (
+      <article className="h-full">
+        <div className="flex flex-col h-full w-full text-left rounded-xl border border-[#E6E0D6] bg-white overflow-hidden opacity-80">
+          {cardInner}
+        </div>
+      </article>
+    )
+  }
+
+  if (isDocument && safeDocumentUrl) {
+    return (
+      <article className="h-full">
+        <a
+          href={safeDocumentUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={`${cardAriaLabel} (ouvre un nouvel onglet)`}
+          className={sharedCardClasses}
+        >
+          {cardInner}
+        </a>
+      </article>
+    )
+  }
+
+  return (
+    <article className="h-full">
+      <button
+        type="button"
+        onClick={() => onSelect(item)}
+        aria-label={cardAriaLabel}
+        className={sharedCardClasses}
+      >
+        {cardInner}
+      </button>
     </article>
   )
 }
 
 const AllContent: React.FC<{ items?: MediaItem[] }> = ({ items = [] }) => {
-  const [searchTerm, setSearchTerm] = useState('')
-  const [activeFilter, setActiveFilter] = useState<MediaType | 'all'>('all')
+  const initial = useMemo(() => readInitialQueryParams(), [])
+  const [searchTerm, setSearchTerm] = useState(initial.q)
+  const [activeType, setActiveType] = useState<MediaType | 'all'>(initial.type)
+  const [activeCategory, setActiveCategory] = useState<string>(initial.cat)
+  const [currentPage, setCurrentPage] = useState<number>(initial.page)
   const [selectedItem, setSelectedItem] = useState<MediaItem | null>(null)
 
-  const handleSelect = (item: MediaItem) => {
-    if (item.type === 'document') {
-      window.open(item.url, '_blank')
-    } else {
-      const playUrl = getVideoPlayUrl(item.thumbnail, item.url)
-      setSelectedItem({
-        ...item,
-        url: playUrl,
-      })
+  const catalogTopRef = useRef<HTMLElement>(null)
+  const modalRef = useRef<HTMLDivElement>(null)
+  const closeButtonRef = useRef<HTMLButtonElement>(null)
+  const lastFocusedRef = useRef<HTMLElement | null>(null)
+
+  // Available types dynamically derived from catalog (avoids empty dead-end tabs)
+  const typeCounts = useMemo(() => {
+    const counts: Record<MediaType, number> = { video: 0, audio: 0, document: 0, image: 0 }
+    for (const item of items) {
+      if (item.type in counts) {
+        counts[item.type] += 1
+      }
     }
+    return counts
+  }, [items])
+
+  const availableTypes = useMemo(
+    () => ORDERED_TYPES.filter((type) => typeCounts[type] > 0),
+    [typeCounts]
+  )
+
+  // Available categories derived from catalog
+  const availableCategories = useMemo(() => {
+    const set = new Set<string>()
+    for (const item of items) {
+      const cat = item.category?.trim()
+      if (cat) set.add(cat)
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'fr'))
+  }, [items])
+
+  // Reset invalid URL type/category filters if not present in current dataset
+  useEffect(() => {
+    if (activeType !== 'all' && typeCounts[activeType] === 0) {
+      setActiveType('all')
+    }
+  }, [activeType, typeCounts])
+
+  useEffect(() => {
+    if (activeCategory !== 'all' && !availableCategories.includes(activeCategory)) {
+      setActiveCategory('all')
+    }
+  }, [activeCategory, availableCategories])
+
+  // Multi-field search (title, speaker, category) + type + category filtering
+  const filteredItems = useMemo(() => {
+    const normalizedQuery = searchTerm.trim().toLocaleLowerCase('fr-FR')
+
+    return items.filter((item) => {
+      if (activeType !== 'all' && item.type !== activeType) return false
+      if (activeCategory !== 'all' && (item.category?.trim() || '') !== activeCategory) {
+        return false
+      }
+      if (!normalizedQuery) return true
+
+      const haystack = [item.title, item.speaker ?? '', item.category ?? '']
+        .join(' ')
+        .toLocaleLowerCase('fr-FR')
+
+      return haystack.includes(normalizedQuery)
+    })
+  }, [items, searchTerm, activeType, activeCategory])
+
+  const totalPages = Math.max(1, Math.ceil(filteredItems.length / ITEMS_PER_PAGE))
+  const safePage = Math.min(currentPage, totalPages)
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages)
+    }
+  }, [currentPage, totalPages])
+
+  const paginatedItems = useMemo(() => {
+    const start = (safePage - 1) * ITEMS_PER_PAGE
+    return filteredItems.slice(start, start + ITEMS_PER_PAGE)
+  }, [filteredItems, safePage])
+
+  // Sync filter state to URL query parameters without triggering server reload
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams()
+    if (searchTerm.trim()) params.set('q', searchTerm.trim())
+    if (activeType !== 'all') params.set('type', activeType)
+    if (activeCategory !== 'all') params.set('cat', activeCategory)
+    if (safePage > 1) params.set('page', String(safePage))
+
+    const query = params.toString()
+    const nextUrl = `${window.location.pathname}${query ? `?${query}` : ''}`
+    window.history.replaceState(window.history.state, '', nextUrl)
+  }, [searchTerm, activeType, activeCategory, safePage])
+
+  // Accessible modal lifecycle: Escape key, Tab focus trap, scroll lock, focus restoration
+  useEffect(() => {
+    if (!selectedItem) return
+
+    lastFocusedRef.current = document.activeElement as HTMLElement | null
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    closeButtonRef.current?.focus()
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedItem(null)
+        return
+      }
+      if (e.key === 'Tab' && modalRef.current) {
+        const focusables = modalRef.current.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), iframe, video, audio, [tabindex]:not([tabindex="-1"])'
+        )
+        if (focusables.length === 0) return
+        const first = focusables[0]
+        const last = focusables[focusables.length - 1]
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault()
+          last.focus()
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault()
+          first.focus()
+        }
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+      document.body.style.overflow = previousOverflow
+      lastFocusedRef.current?.focus()
+    }
+  }, [selectedItem])
+
+  const handleSelectItem = (item: MediaItem) => {
+    const safeUrl = sanitizeMediaUrl(getVideoPlayUrl(item.thumbnail, item.url))
+    if (!safeUrl) return
+    setSelectedItem({ ...item, url: safeUrl })
   }
 
-  const filteredData = useMemo(() => {
-    return items.filter((item) => {
-      const matchesSearch = item.title.toLowerCase().includes(searchTerm.toLowerCase())
-      const matchesFilter = activeFilter === 'all' || item.type === activeFilter
-      return matchesSearch && matchesFilter
-    })
-  }, [searchTerm, activeFilter])
+  const handleSearchChange = (value: string) => {
+    setSearchTerm(value)
+    setCurrentPage(1)
+  }
 
-  const filters: { id: MediaType | 'all'; label: string; icon: any }[] = [
-    { id: 'all', label: 'Tous', icon: Filter },
-    { id: 'video', label: 'Vidéos', icon: Video },
-    { id: 'image', label: 'Images', icon: ImageIcon },
-    { id: 'audio', label: 'Audios', icon: Music },
-    { id: 'document', label: 'Documents', icon: FileText },
-  ]
+  const handleTypeChange = (nextType: MediaType | 'all') => {
+    setActiveType(nextType)
+    setCurrentPage(1)
+  }
+
+  const handleCategoryChange = (nextCategory: string) => {
+    setActiveCategory(nextCategory)
+    setCurrentPage(1)
+  }
+
+  const handlePageChange = (page: number) => {
+    const clamped = Math.max(1, Math.min(page, totalPages))
+    setCurrentPage(clamped)
+    const prefersReducedMotion =
+      typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    catalogTopRef.current?.scrollIntoView({
+      behavior: prefersReducedMotion ? 'auto' : 'smooth',
+      block: 'start',
+    })
+  }
+
+  const resetFilters = () => {
+    setSearchTerm('')
+    setActiveType('all')
+    setActiveCategory('all')
+    setCurrentPage(1)
+  }
+
+  const hasActiveFilters =
+    searchTerm.trim().length > 0 || activeType !== 'all' || activeCategory !== 'all'
 
   return (
     <>
-      <Head title="Médiathèque — Phila MDT">
+      <Head title="Tous les contenus — Médiathèque Phila MDT">
         <meta
           name="description"
-          content="Explorez l'ensemble de nos ressources spirituelles classées par catégorie : vidéos, audios, photos, et documents d'édification."
+          content="Cultes, enseignements et enregistrements audio de Phila Maison de Témoignages, classés du plus récent au plus ancien."
         />
       </Head>
-      <div className="min-h-screen bg-background-off animate-in fade-in duration-500">
-        <section className="bg-white border-b border-[#EAE5DF] pt-20 pb-12">
-          <div className="max-w-7xl mx-auto px-4 md:px-8">
-            <div className="flex flex-col md:flex-row md:items-end justify-between gap-8">
-              <div className="space-y-4">
-                <h1 className="text-2xl sm:text-4xl md:text-5xl font-black font-serif text-slate-900 leading-tight">
-                  Médiathèque Complète
+
+      <div className="min-h-screen bg-[#F8F6F2] text-[#1C1917]">
+        {/* Editorial Header & Filter Toolbar (white block) */}
+        <section className="bg-white border-b border-[#E6E0D6] pt-6 pb-8 sm:pt-8 sm:pb-10">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+            {/* Back link */}
+            <nav aria-label="Fil d'Ariane">
+              <Link
+                href="/media"
+                className="inline-flex items-center gap-2 min-h-[44px] -ml-1 px-1 text-[14px] font-semibold text-[#57534E] hover:text-[#9A3412] transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] rounded-md"
+              >
+                <ArrowLeft size={16} strokeWidth={2} aria-hidden="true" />
+                <span>Retour à la médiathèque</span>
+              </Link>
+            </nav>
+
+            {/* Title + Search row */}
+            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+              <div className="space-y-2 max-w-2xl">
+                <h1
+                  className="font-bold text-[#1C1917] leading-[1.1] tracking-[-0.025em] text-balance"
+                  style={{ fontSize: 'clamp(1.875rem, 1.35rem + 2vw, 2.875rem)' }}
+                >
+                  Tous les contenus
                 </h1>
-                <p className="text-slate-500 text-sm sm:text-base md:text-lg max-w-xl">
-                  Explorez l'ensemble de nos ressources spirituelles classées par catégorie.
+                <p className="text-[1rem] text-[#44403C] leading-[1.55]">
+                  Cultes, enseignements et enregistrements audio de l'église, classés du plus récent
+                  au plus ancien.
                 </p>
               </div>
 
-              <div className="relative w-full md:w-96 group">
-                <Search
-                  className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-primary transition-colors"
-                  size={20}
-                />
-                <input
-                  type="text"
-                  placeholder="Rechercher par titre..."
-                  className="w-full h-14 pl-12 pr-4 bg-slate-50 border border-slate-200 rounded-2xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all shadow-sm"
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                />
+              {/* Search input */}
+              <div className="w-full lg:w-96 shrink-0">
+                <label htmlFor="catalog-search" className="sr-only">
+                  Rechercher un titre, un orateur ou un thème
+                </label>
+                <div className="relative flex items-center">
+                  <Search
+                    size={18}
+                    strokeWidth={2}
+                    aria-hidden="true"
+                    className="absolute left-3.5 text-[#57534E] pointer-events-none"
+                  />
+                  <input
+                    id="catalog-search"
+                    name="q"
+                    type="search"
+                    autoComplete="off"
+                    placeholder="Titre, orateur ou thème…"
+                    value={searchTerm}
+                    onChange={(e) => handleSearchChange(e.target.value)}
+                    className="w-full min-h-[44px] pl-10 pr-12 py-2.5 rounded-lg border border-[#D6CEC2] bg-[#FAF8F5] text-[15px] text-[#1C1917] placeholder:text-[#57534E] focus:bg-white focus:border-[#C35100] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100]/30 transition-colors"
+                  />
+                  {searchTerm && (
+                    <button
+                      type="button"
+                      onClick={() => handleSearchChange('')}
+                      aria-label="Effacer la recherche"
+                      className="absolute right-0 inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-md text-[#57534E] hover:text-[#1C1917] hover:bg-[#ECE7DF] transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100]"
+                    >
+                      <X size={16} strokeWidth={2} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-3 mt-12 overflow-x-auto pb-2 no-scrollbar">
-              {filters.map((filter) => (
+            {/* Filter controls row */}
+            <div className="pt-5 border-t border-[#ECE7DF] flex flex-col md:flex-row md:items-center justify-between gap-4">
+              {/* Format pills — horizontal scroll on narrow screens, wrap cleanly on desktop */}
+              <div
+                role="group"
+                aria-label="Filtrer par format"
+                className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 md:pb-0 md:flex-wrap"
+              >
                 <button
-                  key={filter.id}
-                  onClick={() => setActiveFilter(filter.id)}
-                  className={`flex items-center gap-2 px-6 py-3 rounded-full font-bold text-sm transition-all whitespace-nowrap shadow-sm active:scale-95 ${
-                    activeFilter === filter.id
-                      ? 'bg-primary text-white shadow-lg shadow-primary/20'
-                      : 'bg-white text-slate-600 border border-slate-100 hover:border-primary/50'
+                  type="button"
+                  onClick={() => handleTypeChange('all')}
+                  aria-pressed={activeType === 'all'}
+                  className={`inline-flex items-center gap-2 min-h-[44px] px-4 rounded-lg border text-[14px] font-semibold whitespace-nowrap shrink-0 transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] ${
+                    activeType === 'all'
+                      ? 'border-[#C35100] bg-[#C35100] text-white'
+                      : 'border-[#D6CEC2] bg-white text-[#1C1917] hover:border-[#C35100] hover:text-[#9A3412]'
                   }`}
                 >
-                  <filter.icon size={18} />
-                  {filter.label}
+                  <span>Tous</span>
+                  <span
+                    className={`text-[13px] tabular-nums ${
+                      activeType === 'all' ? 'text-white' : 'text-[#57534E]'
+                    }`}
+                  >
+                    {items.length}
+                  </span>
                 </button>
-              ))}
+
+                {availableTypes.map((type) => {
+                  const meta = TYPE_META[type]
+                  const Icon = meta.Icon
+                  const isActive = activeType === type
+                  return (
+                    <button
+                      key={type}
+                      type="button"
+                      onClick={() => handleTypeChange(type)}
+                      aria-pressed={isActive}
+                      className={`inline-flex items-center gap-2 min-h-[44px] px-4 rounded-lg border text-[14px] font-semibold whitespace-nowrap shrink-0 transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] ${
+                        isActive
+                          ? 'border-[#C35100] bg-[#C35100] text-white'
+                          : 'border-[#D6CEC2] bg-white text-[#1C1917] hover:border-[#C35100] hover:text-[#9A3412]'
+                      }`}
+                    >
+                      <Icon size={15} aria-hidden="true" />
+                      <span>{meta.pluralLabel}</span>
+                      <span
+                        className={`text-[13px] tabular-nums ${
+                          isActive ? 'text-white' : 'text-[#57534E]'
+                        }`}
+                      >
+                        {typeCounts[type]}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+
+              {/* Category selector + Live result count */}
+              <div className="flex flex-wrap items-center justify-between md:justify-end gap-3 shrink-0">
+                {availableCategories.length > 1 && (
+                  <div className="relative flex items-center">
+                    <label htmlFor="catalog-category" className="sr-only">
+                      Filtrer par catégorie
+                    </label>
+                    <select
+                      id="catalog-category"
+                      name="cat"
+                      value={activeCategory}
+                      onChange={(e) => handleCategoryChange(e.target.value)}
+                      className="appearance-none min-h-[44px] pl-3.5 pr-9 rounded-lg border border-[#D6CEC2] bg-white text-[14px] font-medium text-[#1C1917] hover:border-[#C35100] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] transition-colors cursor-pointer"
+                    >
+                      <option value="all">Toutes les catégories</option>
+                      {availableCategories.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown
+                      size={16}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute right-3 text-[#57534E]"
+                    />
+                  </div>
+                )}
+
+                <p aria-live="polite" className="text-[14px] text-[#57534E] tabular-nums">
+                  {filteredItems.length === 0
+                    ? '0 résultat'
+                    : `${filteredItems.length} ressource${filteredItems.length > 1 ? 's' : ''}`}
+                </p>
+
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={resetFilters}
+                    className="inline-flex items-center min-h-[44px] px-2 text-[14px] font-semibold text-[#9A3412] hover:text-[#1C1917] underline underline-offset-4 transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] rounded-md"
+                  >
+                    Effacer les filtres
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </section>
 
-        <section className="py-16 max-w-7xl mx-auto px-4 md:px-8">
-          {filteredData.length > 0 ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-10">
-              {filteredData.map((item) => (
-                <MediaGridCard key={item.id} item={item} onSelect={handleSelect} />
-              ))}
-            </div>
-          ) : (
-            <div className="flex flex-col items-center justify-center py-32 text-center space-y-4">
-              <div className="w-20 h-20 rounded-full bg-slate-100 flex items-center justify-center text-slate-400">
-                <Search size={40} />
+        {/* Catalog Grid Section (warm neutral #F8F6F2) */}
+        <section
+          ref={catalogTopRef}
+          className="scroll-mt-20 py-10 sm:py-14 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8"
+        >
+          {items.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[#D6CEC2] bg-white py-16 px-6 text-center">
+              <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl border border-[#EED2BE] bg-[#FDF3EC] text-[#C35100]">
+                <Film size={22} strokeWidth={1.6} aria-hidden="true" />
               </div>
-              <h3 className="text-2xl font-bold font-serif text-slate-900">
-                Aucun résultat trouvé
-              </h3>
-              <p className="text-slate-500 max-w-xs">
-                Essayez d'ajuster vos filtres ou de modifier votre recherche.
+              <h2 className="text-[1.125rem] font-bold text-[#1C1917]">
+                Aucun contenu publié pour le moment
+              </h2>
+              <p className="mt-2 mx-auto max-w-md text-[15px] text-[#57534E] leading-[1.55]">
+                Les cultes et enseignements apparaîtront ici dès leur mise en ligne. En attendant,
+                retrouvez nos diffusions sur la chaîne YouTube officielle.
+              </p>
+              <a
+                href={YOUTUBE_CHANNEL_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-6 inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-lg bg-[#C35100] text-white text-[14px] font-semibold hover:bg-[#9A3412] transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100]"
+              >
+                <span>Voir la chaîne YouTube</span>
+                <ExternalLink size={15} strokeWidth={2} aria-hidden="true" />
+              </a>
+            </div>
+          ) : paginatedItems.length > 0 ? (
+            <>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 items-stretch">
+                {paginatedItems.map((item, index) => (
+                  <MediaGridCard
+                    key={item.id}
+                    item={item}
+                    eager={safePage === 1 && index < 3}
+                    onSelect={handleSelectItem}
+                  />
+                ))}
+              </div>
+
+              <PublicPagination
+                currentPage={safePage}
+                totalPages={totalPages}
+                totalItems={filteredItems.length}
+                perPage={ITEMS_PER_PAGE}
+                onPageChange={handlePageChange}
+              />
+            </>
+          ) : (
+            <div className="rounded-xl border border-dashed border-[#D6CEC2] bg-white py-16 px-6 text-center">
+              <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl border border-[#EED2BE] bg-[#FDF3EC] text-[#C35100]">
+                <Search size={22} strokeWidth={1.6} aria-hidden="true" />
+              </div>
+              <h2 className="text-[1.125rem] font-bold text-[#1C1917]">
+                Aucun contenu ne correspond à cette sélection
+              </h2>
+              <p className="mt-2 mx-auto max-w-md text-[15px] text-[#57534E] leading-[1.55]">
+                {searchTerm.trim()
+                  ? `Aucun résultat pour « ${searchTerm.trim()} » avec les filtres actifs. Essayez un autre mot-clé ou réinitialisez les filtres.`
+                  : 'Aucune ressource disponible dans cette combinaison de filtres.'}
               </p>
               <button
-                onClick={() => {
-                  setSearchTerm('')
-                  setActiveFilter('all')
-                }}
-                className="text-primary font-bold hover:underline"
+                type="button"
+                onClick={resetFilters}
+                className="mt-6 inline-flex items-center justify-center min-h-[44px] px-5 rounded-lg bg-[#C35100] text-white text-[14px] font-semibold hover:bg-[#9A3412] transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100]"
               >
-                Réinitialiser tout
+                Effacer les filtres
               </button>
             </div>
           )}
         </section>
 
-        {/* Lightbox / Player Modal */}
-        {selectedItem && (
-          <div
-            onClick={() => setSelectedItem(null)}
-            className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[100] flex items-center justify-center p-4 cursor-pointer animate-in fade-in duration-200"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="relative w-full max-w-4xl bg-black rounded-2xl overflow-hidden shadow-2xl cursor-default"
-            >
-              {selectedItem.type === 'video' && isYoutubeUrl(selectedItem.url) && (
-                <div className="absolute top-4 left-4 z-50">
-                  <a
-                    href={selectedItem.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center gap-2 bg-black/60 hover:bg-black text-white text-xs font-bold px-4 py-2 rounded-xl backdrop-blur-md border border-white/10 transition-colors shadow-lg"
-                  >
-                    <span>Ouvrir sur YouTube</span>
-                    <ExternalLink size={12} />
-                  </a>
-                </div>
-              )}
+        {/* Accessible Media Player / Lightbox Modal */}
+        {selectedItem &&
+          (() => {
+            const modalTitle = formatTitle(selectedItem.title)
+            const modalSpeaker = formatSpeaker(selectedItem.speaker)
+            const modalDate = formatFrenchDate(selectedItem.date)
+            const safeModalUrl = sanitizeMediaUrl(selectedItem.url)
+            const isValidYoutube = Boolean(
+              safeModalUrl && isYoutubeUrl(safeModalUrl) && getYoutubeVideoId(safeModalUrl)
+            )
 
-              {/* Close button */}
-              <button
+            return (
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="media-modal-title"
                 onClick={() => setSelectedItem(null)}
-                className="absolute top-4 right-4 bg-black/60 hover:bg-black text-white p-2 rounded-full z-50 transition-colors border border-white/10"
-                aria-label="Fermer"
+                className="fixed inset-0 bg-black/90 z-[100] flex items-center justify-center p-4 overscroll-contain cursor-pointer"
               >
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  width="20"
-                  height="20"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
+                <div
+                  ref={modalRef}
+                  onClick={(e) => e.stopPropagation()}
+                  className="relative w-full max-w-4xl bg-[#1C1917] rounded-xl overflow-hidden border border-white/15 cursor-default"
                 >
-                  <line x1="18" y1="6" x2="6" y2="18"></line>
-                  <line x1="6" y1="6" x2="18" y2="18"></line>
-                </svg>
-              </button>
+                  {/* Modal top bar */}
+                  <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-white/10 bg-[#1C1917]">
+                    <div className="min-w-0">
+                      <h2
+                        id="media-modal-title"
+                        className="text-[15px] font-semibold text-white truncate"
+                      >
+                        {modalTitle}
+                      </h2>
+                      <p className="text-[13px] text-[#D6CEC2] truncate tabular-nums">
+                        {modalSpeaker}
+                        {modalDate ? ` · ${modalDate}` : ''}
+                      </p>
+                    </div>
 
-              {selectedItem.type === 'video' && (
-                <div className="aspect-video w-full bg-black">
-                  {isYoutubeUrl(selectedItem.url) ? (
-                    <iframe
-                      className="w-full h-full"
-                      src={getYoutubeEmbedUrl(selectedItem.url, true)}
-                      title={selectedItem.title}
-                      frameBorder="0"
-                      referrerPolicy="strict-origin-when-cross-origin"
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                      allowFullScreen
-                    />
+                    <div className="flex items-center gap-2 shrink-0">
+                      {selectedItem.type === 'video' && isValidYoutube && safeModalUrl && (
+                        <a
+                          href={safeModalUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label="Ouvrir sur YouTube (ouvre un nouvel onglet)"
+                          className="inline-flex items-center gap-1.5 min-w-[44px] min-h-[44px] justify-center px-3.5 rounded-lg border border-white/20 bg-white/5 hover:bg-[#C35100] hover:border-[#C35100] text-white text-[13px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                        >
+                          <span className="hidden sm:inline">Ouvrir sur YouTube</span>
+                          <ExternalLink size={15} aria-hidden="true" />
+                        </a>
+                      )}
+
+                      <button
+                        ref={closeButtonRef}
+                        type="button"
+                        onClick={() => setSelectedItem(null)}
+                        aria-label="Fermer le lecteur"
+                        className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-lg border border-white/20 bg-white/5 hover:bg-[#C35100] hover:border-[#C35100] text-white transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                      >
+                        <X size={20} strokeWidth={2} aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {!safeModalUrl ? (
+                    <div className="p-8 text-center text-[#D6CEC2] text-[15px]">
+                      Ce média n'est pas disponible pour la lecture pour le moment.
+                    </div>
                   ) : (
-                    <video controls autoPlay className="w-full h-full object-cover">
-                      <source src={selectedItem.url} />
-                      Votre navigateur ne supporte pas la lecture de cette vidéo.
-                    </video>
+                    <>
+                      {selectedItem.type === 'video' && (
+                        <div className="aspect-video w-full bg-black">
+                          {isValidYoutube ? (
+                            <iframe
+                              className="w-full h-full"
+                              src={getYoutubeEmbedUrl(safeModalUrl, true)}
+                              title={modalTitle}
+                              referrerPolicy="strict-origin-when-cross-origin"
+                              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                              allowFullScreen
+                            />
+                          ) : (
+                            <video controls autoPlay className="w-full h-full object-contain">
+                              <source src={safeModalUrl} />
+                              Votre navigateur ne supporte pas la lecture de cette vidéo.
+                            </video>
+                          )}
+                        </div>
+                      )}
+
+                      {selectedItem.type === 'audio' && (
+                        <div className="p-6 sm:p-10 bg-[#1C1917] flex flex-col items-center gap-6 text-center">
+                          <div className="w-16 h-16 rounded-xl border border-[#C35100]/40 bg-[#C35100]/15 flex items-center justify-center text-[#FDBA74]">
+                            <Headphones size={28} strokeWidth={1.75} aria-hidden="true" />
+                          </div>
+                          <div className="space-y-1.5 max-w-lg">
+                            <span className="inline-block text-[13px] font-semibold text-[#FDBA74]">
+                              {selectedItem.category || 'Audio'}
+                            </span>
+                            <p className="text-white text-[1.125rem] font-bold leading-snug">
+                              {modalTitle}
+                            </p>
+                            <p className="text-[#D6CEC2] text-[14px]">{modalSpeaker}</p>
+                          </div>
+                          <audio controls autoPlay className="w-full max-w-md">
+                            <source src={safeModalUrl} />
+                            Votre navigateur ne supporte pas la lecture audio.
+                          </audio>
+                        </div>
+                      )}
+
+                      {selectedItem.type === 'image' && (
+                        <div className="bg-black flex items-center justify-center">
+                          <img
+                            src={getOptimizedCloudinaryUrl(safeModalUrl, 1600)}
+                            alt={modalTitle}
+                            width={1600}
+                            height={900}
+                            onError={handleThumbnailError}
+                            className="max-w-full max-h-[75vh] w-auto object-contain"
+                          />
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
-              )}
-
-              {selectedItem.type === 'audio' && (
-                <div className="p-8 md:p-12 bg-gradient-to-br from-slate-900 to-slate-800 flex flex-col items-center gap-6 text-center">
-                  <div className="w-20 h-20 rounded-full bg-primary/20 flex items-center justify-center ring-4 ring-primary/30">
-                    <svg
-                      className="text-primary ml-1"
-                      xmlns="http://www.w3.org/2000/svg"
-                      width="32"
-                      height="32"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2.5"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    >
-                      <polygon points="5 3 19 12 5 21 5 3"></polygon>
-                    </svg>
-                  </div>
-                  <div className="space-y-2 max-w-lg">
-                    <span className="text-xs font-black text-primary uppercase tracking-widest">
-                      {selectedItem.category}
-                    </span>
-                    <h3 className="text-white text-xl font-bold font-serif leading-tight">
-                      {selectedItem.title}
-                    </h3>
-                    {selectedItem.speaker && (
-                      <p className="text-slate-400 text-sm font-medium">{selectedItem.speaker}</p>
-                    )}
-                  </div>
-                  <audio controls autoPlay className="w-full max-w-md mt-4">
-                    <source src={selectedItem.url} />
-                    Votre navigateur ne supporte pas la lecture audio.
-                  </audio>
-                </div>
-              )}
-
-              {selectedItem.type === 'image' && (
-                <div className="max-h-[85vh] flex items-center justify-center bg-black relative">
-                  <img
-                    src={getOptimizedCloudinaryUrl(selectedItem.url, 1600)}
-                    alt={selectedItem.title}
-                    className="max-w-full max-h-[80vh] w-auto object-contain"
-                  />
-                  <div className="absolute bottom-0 left-0 right-0 p-6 bg-gradient-to-t from-black/95 to-transparent text-white">
-                    <h3 className="font-serif font-bold text-lg">{selectedItem.title}</h3>
-                    <p className="text-xs text-white/60">{selectedItem.date}</p>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
+              </div>
+            )
+          })()}
       </div>
     </>
   )

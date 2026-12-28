@@ -90,7 +90,10 @@ export default class AdminMediasController {
       session.flash('success', 'Média créé avec succès.')
     } catch (error) {
       console.error(error)
-      session.flash('error', 'Erreur lors de la création du média.')
+      session.flash(
+        'error',
+        CloudinaryService.formatError(error, 'Erreur lors de la création du média.')
+      )
     }
 
     return response.redirect().back()
@@ -129,7 +132,10 @@ export default class AdminMediasController {
       session.flash('success', 'Média mis à jour avec succès.')
     } catch (error) {
       console.error(error)
-      session.flash('error', 'Erreur lors de la mise à jour du média.')
+      session.flash(
+        'error',
+        CloudinaryService.formatError(error, 'Erreur lors de la mise à jour du média.')
+      )
     }
 
     return response.redirect().back()

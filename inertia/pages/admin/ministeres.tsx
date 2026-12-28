@@ -291,7 +291,7 @@ export default function AdminMinisteres({ ministries }: { ministries: Ministry[]
                       <span className="text-xs text-slate-500 mt-2">
                         {minForm.data.coverImg
                           ? minForm.data.coverImg.name
-                          : 'Cliquez pour uploader une image'}
+                          : 'Cliquez pour uploader (JPG, PNG, WEBP · Max 35 Mo)'}
                       </span>
                     </div>
 

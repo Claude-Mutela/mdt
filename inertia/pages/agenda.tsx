@@ -1,13 +1,13 @@
- import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import { Head, router } from '@inertiajs/react'
 import {
   Clock,
   MapPin,
   ChevronLeft,
   ChevronRight,
-  RotateCcw,
   CalendarDays,
-  Calendar,
+  ArrowUpRight,
+  Radio,
 } from 'lucide-react'
 import { DateTime } from 'luxon'
 
@@ -26,6 +26,9 @@ interface Props {
   currentWeek: string // "YYYY-Www"
 }
 
+const DEFAULT_PLACE = "Temple de l'Église — Av. Zoao n°25, Matonge, Kinshasa"
+const LIVE_URL = 'https://www.youtube.com/@phila_maison_de_temoignages/live'
+
 /** Formatage d'une heure "17:30:00" ou "17:30" en "17h30" */
 function formatHour(timeStr: string | null | undefined): string {
   if (!timeStr) return ''
@@ -36,47 +39,64 @@ function formatHour(timeStr: string | null | undefined): string {
   return timeStr
 }
 
-/** Formatage d'une plage horaire (ex: "17h30 - 19h30") */
+/** Formatage d'une plage horaire (ex: "17h30 – 19h30") */
 function formatTimeRange(start: string | null | undefined, end: string | null | undefined): string {
   const fStart = formatHour(start)
   const fEnd = formatHour(end)
-  if (fStart && fEnd) return `${fStart} - ${fEnd}`
+  if (fStart && fEnd) return `${fStart} – ${fEnd}`
   if (fStart) return `Dès ${fStart}`
   if (fEnd) return `Jusqu'à ${fEnd}`
   return ''
 }
 
-/** Formatage en français du jour (ex: "Mardi 6 octobre") */
-function formatDay(dateStr: string): { fullDate: string; isToday: boolean } {
-  if (!dateStr) return { fullDate: '', isToday: false }
+/** Formatage en français du jour (compact pour en-tête de carte + complet en info-bulle) */
+function formatDay(dateStr: string): { shortDate: string; fullDate: string; isToday: boolean } {
+  if (!dateStr) return { shortDate: '', fullDate: '', isToday: false }
   const dt = DateTime.fromISO(dateStr).setLocale('fr')
   const isToday = dt.hasSame(DateTime.now(), 'day')
-  const formatted = dt.toFormat('EEEE d MMMM')
-  const fullDate = formatted.charAt(0).toUpperCase() + formatted.slice(1)
-  return { fullDate, isToday }
+  const rawShort = dt.toFormat('ccc d LLL')
+  const shortDate = rawShort.charAt(0).toUpperCase() + rawShort.slice(1)
+  const rawFull = dt.toFormat('EEEE d MMMM yyyy')
+  const fullDate = rawFull.charAt(0).toUpperCase() + rawFull.slice(1)
+  return { shortDate, fullDate, isToday }
 }
 
-/** Styles harmonieux des badges selon la catégorie */
-const CATEGORY_STYLES: Record<string, { badge: string }> = {
-  culte: { badge: 'bg-primary/10 text-primary border-primary/20' },
-  enseignement: { badge: 'bg-blue-500/10 text-blue-600 border-blue-500/20' },
-  priere: { badge: 'bg-purple-500/10 text-purple-600 border-purple-500/20' },
-  jeunesse: { badge: 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20' },
-  communion: { badge: 'bg-amber-500/10 text-amber-600 border-amber-500/20' },
-  celebration: { badge: 'bg-rose-500/10 text-rose-600 border-rose-500/20' },
-  evangelisation: { badge: 'bg-indigo-500/10 text-indigo-600 border-indigo-500/20' },
+/** Formatage sobre de la plage hebdomadaire (gère les chevauchements de mois et d'année) */
+function formatWeekRange(start: DateTime, end: DateTime): string {
+  if (start.year !== end.year) {
+    return `Du ${start.toFormat('d LLLL yyyy')} au ${end.toFormat('d LLLL yyyy')}`
+  }
+  if (start.month !== end.month) {
+    return `Du ${start.toFormat('d LLLL')} au ${end.toFormat('d LLLL yyyy')}`
+  }
+  return `Du ${start.toFormat('d')} au ${end.toFormat('d LLLL yyyy')}`
 }
 
-function getCategoryStyle(name?: string | null): { badge: string } {
-  if (!name) return { badge: 'bg-slate-100 text-slate-600 border-slate-200' }
+/** Palette sobre alignée sur la charte Phila MDT (cuivré / neutres chauds) */
+const CATEGORY_STYLES: Record<string, string> = {
+  culte: 'bg-[#FDF3EC] text-[#9A3412] border-[#EED2BE]',
+  celebration: 'bg-[#FDF3EC] text-[#9A3412] border-[#EED2BE]',
+  enseignement: 'bg-[#F4F1EC] text-[#3F3A34] border-[#DFD8CE]',
+  etude: 'bg-[#F4F1EC] text-[#3F3A34] border-[#DFD8CE]',
+  formation: 'bg-[#F4F1EC] text-[#3F3A34] border-[#DFD8CE]',
+  priere: 'bg-[#F6EFE8] text-[#6B3F1F] border-[#E3D3C3]',
+  intercession: 'bg-[#F6EFE8] text-[#6B3F1F] border-[#E3D3C3]',
+  jeune: 'bg-[#F6EFE8] text-[#6B3F1F] border-[#E3D3C3]',
+  jeunesse: 'bg-[#F0F3EE] text-[#3E4F3A] border-[#D3DBCF]',
+  communion: 'bg-[#F7F2E8] text-[#6E4F1D] border-[#E5D7BC]',
+  evangelisation: 'bg-[#F7F2E8] text-[#6E4F1D] border-[#E5D7BC]',
+}
+
+function getCategoryStyle(name?: string | null): string {
+  if (!name) return 'bg-[#F4F1EC] text-[#57534E] border-[#DFD8CE]'
   const normalized = name
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
-  for (const [key, val] of Object.entries(CATEGORY_STYLES)) {
-    if (normalized.includes(key)) return val
+  for (const [key, cls] of Object.entries(CATEGORY_STYLES)) {
+    if (normalized.includes(key)) return cls
   }
-  return { badge: 'bg-primary/10 text-primary border-primary/20' }
+  return 'bg-[#FDF3EC] text-[#9A3412] border-[#EED2BE]'
 }
 
 export default function Agenda({ agendas = [], currentWeek }: Props) {
@@ -90,8 +110,13 @@ export default function Agenda({ agendas = [], currentWeek }: Props) {
 
   const [weekStart, setWeekStart] = useState<DateTime>(initialDate)
 
+  useEffect(() => {
+    setWeekStart(initialDate)
+  }, [initialDate])
+
   const weekEnd = weekStart.endOf('week')
-  const weekRange = `Du ${weekStart.toFormat('dd')} au ${weekEnd.toFormat('dd LLLL yyyy')}`
+  const weekRange = formatWeekRange(weekStart, weekEnd)
+  const isCurrentWeek = weekStart.hasSame(DateTime.now().setLocale('fr'), 'week')
 
   // Navigate weeks by reloading via Inertia with query param
   const navigate = (dir: 1 | -1) => {
@@ -130,7 +155,7 @@ export default function Agenda({ agendas = [], currentWeek }: Props) {
         />
       </Head>
 
-      <main className="min-h-screen bg-background-off pb-20">
+      <main className="min-h-screen bg-background-off">
         {/* Hero Section */}
         <div className="relative h-[40vh] flex items-center justify-center text-center overflow-hidden">
           <div className="absolute inset-0 z-0">
@@ -152,152 +177,199 @@ export default function Agenda({ agendas = [], currentWeek }: Props) {
           </div>
         </div>
 
-        {/* Calendar View */}
-        <section className="max-w-6xl mx-auto px-4 mt-[-60px] relative z-20">
-          <div className="bg-white rounded-[40px] shadow-2xl shadow-slate-200/60 p-8 md:p-12 space-y-16">
-            {/* Week navigation header */}
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-8 border-b border-slate-100 pb-10">
-              <div className="space-y-3">
-                <div className="flex items-center gap-3">
-                  <h2 className="text-3xl font-black font-serif text-slate-900 leading-tight">
-                    Semaine en cours
+        {/* Weekly Calendar Section */}
+        <section className="bg-[#F6F4F0] border-t border-[#E8E2D9] py-12 md:py-16 lg:py-20">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="bg-white rounded-2xl border border-[#E6E0D6] p-6 sm:p-8 lg:p-10">
+              {/* Week navigation header */}
+              <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 pb-8 border-b border-[#ECE7DF]">
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#9A3412]">
+                    Semaine {String(weekStart.weekNumber).padStart(2, '0')} · {weekStart.year}
+                  </p>
+                  <h2 className="text-2xl sm:text-[1.75rem] font-bold text-[#1C1917] leading-tight tracking-[-0.02em] tabular-nums">
+                    {weekRange}
                   </h2>
-                  <span className="px-3 py-1 bg-primary/10 text-primary text-[10px] font-black rounded-lg uppercase tracking-wider">
-                    {weekStart.year}
-                  </span>
+                  <p className="text-sm text-[#78716C] tabular-nums">
+                    {sortedAgendas.length === 0
+                      ? 'Aucun rendez-vous programmé'
+                      : `${sortedAgendas.length} rendez-vous programmé${sortedAgendas.length > 1 ? 's' : ''}`}
+                  </p>
                 </div>
-                <p className="text-slate-500 font-bold text-xl">{weekRange}</p>
-              </div>
 
-              <div className="flex flex-wrap gap-3">
-                <div className="flex bg-slate-50 rounded-2xl p-1.5 border border-slate-100">
+                <div
+                  className="inline-flex items-center self-start md:self-auto rounded-xl border border-[#DFD8CE] bg-[#FAF8F5] overflow-hidden shrink-0"
+                  role="group"
+                  aria-label="Navigation par semaine"
+                >
                   <button
                     id="agenda-prev-week"
+                    type="button"
                     onClick={() => navigate(-1)}
-                    className="w-12 h-12 flex items-center justify-center rounded-xl hover:bg-white hover:shadow-sm text-slate-600 transition-all"
+                    className="h-10 w-10 flex items-center justify-center text-[#57534E] hover:text-[#1C1917] hover:bg-white transition-colors border-r border-[#DFD8CE] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#C35100]"
                     aria-label="Semaine précédente"
                   >
-                    <ChevronLeft size={20} />
+                    <ChevronLeft size={18} strokeWidth={1.75} />
                   </button>
                   <button
                     id="agenda-today"
+                    type="button"
                     onClick={resetToToday}
-                    className="px-6 flex items-center justify-center gap-2 rounded-xl hover:bg-white hover:shadow-sm text-slate-800 font-bold text-sm transition-all"
+                    className={`h-10 px-4 text-sm font-semibold transition-colors whitespace-nowrap hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#C35100] ${
+                      isCurrentWeek ? 'text-[#C35100]' : 'text-[#1C1917]'
+                    }`}
                   >
-                    <RotateCcw size={16} className="text-primary" />
                     Aujourd'hui
                   </button>
                   <button
                     id="agenda-next-week"
+                    type="button"
                     onClick={() => navigate(1)}
-                    className="w-12 h-12 flex items-center justify-center rounded-xl hover:bg-white hover:shadow-sm text-slate-600 transition-all"
+                    className="h-10 w-10 flex items-center justify-center text-[#57534E] hover:text-[#1C1917] hover:bg-white transition-colors border-l border-[#DFD8CE] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#C35100]"
                     aria-label="Semaine suivante"
                   >
-                    <ChevronRight size={20} />
+                    <ChevronRight size={18} strokeWidth={1.75} />
                   </button>
                 </div>
               </div>
-            </div>
 
-            {/* Grid of cards */}
-            {!hasAnyEvent ? (
-              <div className="text-center py-20 px-4 space-y-4 max-w-md mx-auto">
-                <div className="w-20 h-20 rounded-3xl bg-slate-100 flex items-center justify-center mx-auto text-slate-400 shadow-inner">
-                  <CalendarDays size={38} className="text-slate-400" />
-                </div>
-                <div className="space-y-2">
-                  <h3 className="text-2xl font-black font-serif text-slate-900">
-                    Aucun événement cette semaine
-                  </h3>
-                  <p className="text-slate-500 text-sm leading-relaxed">
-                    Il n'y a pas d'activité planifiée pour cette période. Utilisez les boutons
-                    ci-dessus pour naviguer vers une autre semaine.
-                  </p>
-                </div>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {sortedAgendas.map((item) => {
-                  const catName = item.catActivity?.name ?? 'Activité'
-                  const catStyle = getCategoryStyle(catName)
-                  const dateInfo = formatDay(item.day)
-                  const timeRange = formatTimeRange(item.hourStart, item.hourEnd)
-                  const isLive = item.place ? /live|direct/i.test(item.place) : false
-
-                  return (
-                    <article
-                      key={item.id}
-                      className="group relative bg-white rounded-2xl border border-slate-200/60 hover:border-primary/40 p-6 shadow-sm hover:shadow-xl transition-all duration-300 flex flex-col justify-between hover:-translate-y-1"
-                    >
-                      {/* Subtle hover gradient glow */}
-                      <div className="absolute inset-0 rounded-2xl bg-gradient-to-br from-primary/[0.03] to-transparent opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none" />
-
-                      <div className="space-y-4">
-                        {/* Header: Date & Category Badge */}
-                        <div className="flex items-center justify-between gap-3 flex-wrap">
-                          <div className="flex items-center gap-2 text-xs font-bold text-slate-500">
-                            <Calendar size={14} className="text-primary shrink-0" />
-                            <span>{dateInfo.fullDate}</span>
-                            {dateInfo.isToday && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-primary/10 text-primary border border-primary/20">
-                                <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
-                                Aujourd'hui
-                              </span>
-                            )}
-                          </div>
-
-                          <span
-                            className={`inline-flex items-center px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest border transition-colors shadow-2xs ${catStyle.badge}`}
-                          >
-                            {catName}
-                          </span>
-                        </div>
-
-                        {/* Title */}
-                        <h3
-                          className="text-lg md:text-xl font-bold font-serif text-slate-900 group-hover:text-primary transition-colors leading-snug line-clamp-2"
-                          title={item.title}
+              {/* Cards grid or empty state */}
+              <div className="pt-8">
+                {!hasAnyEvent ? (
+                  <div className="rounded-xl border border-dashed border-[#DDD6CB] bg-[#FAF8F5] py-16 px-6 text-center">
+                    <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl border border-[#EED2BE] bg-[#FDF3EC] text-[#C35100]">
+                      <CalendarDays size={22} strokeWidth={1.6} />
+                    </div>
+                    <h3 className="text-lg font-bold text-[#1C1917] tracking-[-0.01em]">
+                      Aucun programme cette semaine
+                    </h3>
+                    <p className="mt-2 mx-auto max-w-md text-sm text-[#78716C] leading-relaxed">
+                      Aucune activité n'est encore enregistrée pour la période du{' '}
+                      <span className="font-medium text-[#57534E] tabular-nums">
+                        {weekStart.toFormat('d LLLL')}
+                      </span>{' '}
+                      au{' '}
+                      <span className="font-medium text-[#57534E] tabular-nums">
+                        {weekEnd.toFormat('d LLLL yyyy')}
+                      </span>
+                      . Parcourez une autre semaine ou revenez au programme actuel.
+                    </p>
+                    <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                      {!isCurrentWeek && (
+                        <button
+                          type="button"
+                          onClick={resetToToday}
+                          className="h-9 px-4 rounded-lg bg-[#C35100] text-white text-sm font-semibold hover:bg-[#9A3412] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100]/50"
                         >
-                          {item.title}
-                        </h3>
-                      </div>
+                          Revenir à cette semaine
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => navigate(-1)}
+                        className="h-9 px-4 rounded-lg border border-[#DFD8CE] bg-white text-[#1C1917] text-sm font-semibold hover:border-[#C35100]/50 hover:text-[#9A3412] transition-colors"
+                      >
+                        Semaine précédente
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigate(1)}
+                        className="h-9 px-4 rounded-lg border border-[#DFD8CE] bg-white text-[#1C1917] text-sm font-semibold hover:border-[#C35100]/50 hover:text-[#9A3412] transition-colors"
+                      >
+                        Semaine suivante
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 items-stretch">
+                    {sortedAgendas.map((item) => {
+                      const catName = item.catActivity?.name?.trim() || 'Activité'
+                      const catBadgeClass = getCategoryStyle(catName)
+                      const dateInfo = formatDay(item.day)
+                      const timeRange = formatTimeRange(item.hourStart, item.hourEnd)
+                      const place = item.place?.trim() || DEFAULT_PLACE
+                      const isLive = item.place ? /live|direct/i.test(item.place) : false
 
-                      {/* Footer: Time & Place */}
-                      <div className="pt-4 mt-6 border-t border-slate-100 space-y-2.5">
-                        {timeRange && (
-                          <div className="flex items-center gap-2.5 text-slate-800 text-sm font-semibold">
-                            <div className="w-7 h-7 rounded-lg bg-slate-50 group-hover:bg-primary/10 flex items-center justify-center text-slate-500 group-hover:text-primary transition-colors shrink-0">
-                              <Clock size={14} />
-                            </div>
-                            <span>{timeRange}</span>
+                      return (
+                        <article
+                          key={item.id}
+                          className={`flex flex-col h-full rounded-xl bg-white border p-5 sm:p-6 transition-colors duration-200 ${
+                            dateInfo.isToday
+                              ? 'border-[#C35100]/50 border-t-2 border-t-[#C35100]'
+                              : 'border-[#E6E0D6] hover:border-[#C35100]/45'
+                          }`}
+                        >
+                          {/* Header: Date + Category badge on a single line */}
+                          <div className="flex items-center justify-between gap-3">
+                            <time
+                              dateTime={item.day}
+                              title={dateInfo.fullDate}
+                              className={`text-[13px] font-semibold whitespace-nowrap truncate tabular-nums ${
+                                dateInfo.isToday ? 'text-[#C35100]' : 'text-[#57534E]'
+                              }`}
+                            >
+                              {dateInfo.shortDate}
+                            </time>
+
+                            <span
+                              className={`inline-flex items-center shrink-0 whitespace-nowrap rounded-md border px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] ${catBadgeClass}`}
+                            >
+                              {catName}
+                            </span>
                           </div>
-                        )}
 
-                        {item.place && (
-                          <div className="flex items-center justify-between gap-2 text-slate-500 text-xs font-medium">
-                            <div className="flex items-center gap-2.5 truncate">
-                              <div className="w-7 h-7 rounded-lg bg-slate-50 group-hover:bg-primary/10 flex items-center justify-center text-slate-500 group-hover:text-primary transition-colors shrink-0">
-                                <MapPin size={14} />
-                              </div>
-                              <span className="truncate" title={item.place}>
-                                {item.place}
+                          {/* Title: max 2 lines */}
+                          <h3
+                            className="mt-4 mb-6 text-[1.0625rem] sm:text-[1.125rem] font-bold text-[#1C1917] leading-snug tracking-[-0.01em] line-clamp-2"
+                            title={item.title}
+                          >
+                            {item.title}
+                          </h3>
+
+                          {/* Bottom block separated by hairline rule */}
+                          <div className="mt-auto pt-4 border-t border-[#ECE7DF] space-y-2.5">
+                            <div className="flex items-center gap-2 text-[14px] font-semibold text-[#1C1917] tabular-nums">
+                              <Clock
+                                size={14}
+                                strokeWidth={1.75}
+                                className="text-[#C35100] shrink-0"
+                              />
+                              <span>{timeRange || 'Horaire à confirmer'}</span>
+                            </div>
+
+                            <div className="flex items-start gap-2 text-[13px] text-[#57534E] leading-snug">
+                              <MapPin
+                                size={14}
+                                strokeWidth={1.75}
+                                className="text-[#8C8278] shrink-0 mt-0.5"
+                              />
+                              <span className="line-clamp-2" title={place}>
+                                {place}
                               </span>
                             </div>
 
                             {isLive && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-red-500/10 text-red-600 border border-red-500/20 shrink-0">
-                                <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" />
-                                LIVE
-                              </span>
+                              <div className="pt-1">
+                                <a
+                                  href={LIVE_URL}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#C35100] hover:text-[#9A3412] transition-colors whitespace-nowrap"
+                                >
+                                  <Radio size={14} strokeWidth={2} className="shrink-0" />
+                                  <span>Suivre le direct</span>
+                                  <ArrowUpRight size={13} strokeWidth={2} className="shrink-0" />
+                                </a>
+                              </div>
                             )}
                           </div>
-                        )}
-                      </div>
-                    </article>
-                  )
-                })}
+                        </article>
+                      )
+                    })}
+                  </div>
+                )}
               </div>
-            )}
+            </div>
           </div>
         </section>
       </main>

@@ -274,7 +274,7 @@ export default function AdminAssets({ assets }: { assets: Asset[] }) {
                           Cliquez ou glissez un fichier ici
                         </span>
                         <span className="text-[10px] text-slate-600 uppercase font-bold tracking-widest">
-                          MP4, JPG, PNG, WEBP (Max 50MB)
+                          MP4, JPG, PNG, WEBP (Max 35 Mo)
                         </span>
                       </>
                     )}

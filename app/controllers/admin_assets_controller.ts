@@ -24,7 +24,7 @@ export default class AdminAssetsController {
 
     // Validate file
     const file = request.file('file', {
-      size: '50mb',
+      size: '35mb',
       extnames: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'mp4', 'webm', 'mov'],
     })
 
@@ -33,8 +33,18 @@ export default class AdminAssetsController {
       return response.redirect().back()
     }
 
-    // Upload directly from AdonisJS temporary path
-    const cloudinaryUrl = await CloudinaryService.upload(file.tmpPath, 'mdt/hero')
+    let cloudinaryUrl: string
+    try {
+      // Upload directly from AdonisJS temporary path
+      cloudinaryUrl = await CloudinaryService.upload(file.tmpPath, 'mdt/hero')
+    } catch (error) {
+      console.error(error)
+      session.flash(
+        'error',
+        CloudinaryService.formatError(error, "Erreur lors de l'envoi du média.")
+      )
+      return response.redirect().back()
+    }
 
     console.log('[DEBUG] UPLOADED URL:', cloudinaryUrl)
 

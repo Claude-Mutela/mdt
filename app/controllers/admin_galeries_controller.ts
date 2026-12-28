@@ -136,6 +136,13 @@ export default class AdminGaleriesController {
 
       const coverFile = request.file('file')
       if (coverFile && coverFile.tmpPath) {
+        if (coverFile.size > 35 * 1024 * 1024) {
+          session.flash(
+            'error',
+            `La couverture "${coverFile.clientName}" dépasse la taille maximale de 35 Mo.`
+          )
+          return response.redirect().back()
+        }
         const url = await CloudinaryService.upload(coverFile.tmpPath, 'gallery_covers')
         album.coverImg = url
       }
@@ -144,7 +151,10 @@ export default class AdminGaleriesController {
       session.flash('success', 'Album créé avec succès.')
     } catch (error) {
       console.error(error)
-      session.flash('error', "Erreur lors de la création de l'album.")
+      session.flash(
+        'error',
+        CloudinaryService.formatError(error, "Erreur lors de la création de l'album.")
+      )
     }
 
     return response.redirect().back()
@@ -162,6 +172,13 @@ export default class AdminGaleriesController {
 
       const coverFile = request.file('file')
       if (coverFile && coverFile.tmpPath) {
+        if (coverFile.size > 35 * 1024 * 1024) {
+          session.flash(
+            'error',
+            `La couverture "${coverFile.clientName}" dépasse la taille maximale de 35 Mo.`
+          )
+          return response.redirect().back()
+        }
         // Delete old cover from Cloudinary
         if (album.coverImg) {
           const publicId = CloudinaryService.extractPublicId(album.coverImg)
@@ -177,7 +194,10 @@ export default class AdminGaleriesController {
       session.flash('success', 'Album mis à jour avec succès.')
     } catch (error) {
       console.error(error)
-      session.flash('error', "Erreur lors de la mise à jour de l'album.")
+      session.flash(
+        'error',
+        CloudinaryService.formatError(error, "Erreur lors de la mise à jour de l'album.")
+      )
     }
 
     return response.redirect().back()
@@ -244,8 +264,8 @@ export default class AdminGaleriesController {
           )
           return response.redirect().back()
         }
-        if (f.size > 30 * 1024 * 1024) {
-          session.flash('error', `L'image "${f.clientName}" dépasse la taille maximale de 30 Mo.`)
+        if (f.size > 35 * 1024 * 1024) {
+          session.flash('error', `L'image "${f.clientName}" dépasse la taille maximale de 35 Mo.`)
           return response.redirect().back()
         }
       }
@@ -284,7 +304,10 @@ export default class AdminGaleriesController {
       )
     } catch (error) {
       console.error(error)
-      session.flash('error', "Erreur lors de l'ajout des photos.")
+      session.flash(
+        'error',
+        CloudinaryService.formatError(error, "Erreur lors de l'ajout des photos.")
+      )
     }
 
     return response.redirect().back()
@@ -304,6 +327,13 @@ export default class AdminGaleriesController {
 
       const file = request.file('file')
       if (file && file.tmpPath) {
+        if (file.size > 35 * 1024 * 1024) {
+          session.flash(
+            'error',
+            `L'image "${file.clientName}" dépasse la taille maximale de 35 Mo.`
+          )
+          return response.redirect().back()
+        }
         // Delete old photo from Cloudinary
         if (image.url) {
           const publicId = CloudinaryService.extractPublicId(image.url)
@@ -331,7 +361,10 @@ export default class AdminGaleriesController {
       session.flash('success', 'Photo mise à jour avec succès.')
     } catch (error) {
       console.error(error)
-      session.flash('error', 'Erreur lors de la mise à jour de la photo.')
+      session.flash(
+        'error',
+        CloudinaryService.formatError(error, 'Erreur lors de la mise à jour de la photo.')
+      )
     }
 
     return response.redirect().back()

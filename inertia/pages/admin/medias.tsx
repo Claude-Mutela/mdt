@@ -694,7 +694,7 @@ export default function AdminMedias({ medias, categories, meta, filters }: Admin
                       <span className="text-[11px] text-slate-400 mt-2 text-center px-4 truncate w-full">
                         {mediaForm.data.file
                           ? mediaForm.data.file.name
-                          : 'Cliquez pour uploader (JPG, MP3, MP4, PDF...)'}
+                          : 'Cliquez pour uploader (JPG, MP3, MP4, PDF... · Max 35 Mo)'}
                       </span>
                     </div>
                   </div>

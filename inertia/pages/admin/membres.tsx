@@ -457,7 +457,7 @@ export default function AdminMembres({ members, ministries, filters }: Props) {
                       <p className="text-[10px] text-slate-500">
                         {form.data.coverImg
                           ? form.data.coverImg.name
-                          : 'JPG, PNG ou WEBP. Max 2 Mo.'}
+                          : 'JPG, PNG ou WEBP. Max 35 Mo.'}
                       </p>
                     </div>
                   </div>

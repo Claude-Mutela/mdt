@@ -10,7 +10,7 @@ export interface MediaItem {
   thumbnail: string
   url: string
   description?: string
-  speaker?: string
+  speaker?: string | null
   size?: string // Pour les documents
 }
 

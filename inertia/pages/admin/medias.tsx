@@ -3,6 +3,7 @@ import { useState, useRef } from 'react'
 import AdminLayout from '../../layouts/admin'
 import Pagination from '../../components/Pagination'
 import CloudinaryImage from '../../components/CloudinaryImage'
+import { formatFrenchDate } from '~/utils/media'
 import {
   Plus,
   Search,
@@ -440,15 +441,7 @@ export default function AdminMedias({ medias, categories, meta, filters }: Admin
                     )}
                     <p className="text-slate-500 text-[10px] flex items-center gap-1.5">
                       <CalendarDays size={11} className="text-slate-600 shrink-0" />
-                      <span>
-                        {m.date
-                          ? new Date(m.date).toLocaleDateString('fr-FR', {
-                              day: 'numeric',
-                              month: 'short',
-                              year: 'numeric',
-                            })
-                          : 'Date non définie'}
-                      </span>
+                      <span>{m.date ? formatFrenchDate(m.date) : 'Date non définie'}</span>
                       {m.duration && (
                         <>
                           <span className="text-slate-700">•</span>
@@ -625,6 +618,14 @@ export default function AdminMedias({ medias, categories, meta, filters }: Admin
                       }}
                       className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-primary transition-colors animate-none cursor-pointer [color-scheme:dark]"
                     />
+                    {mediaForm.data.date && (
+                      <p className="text-[11px] text-slate-400 mt-1.5">
+                        Affichage public :{' '}
+                        <span className="text-slate-200 font-semibold">
+                          {formatFrenchDate(mediaForm.data.date, 'long')}
+                        </span>
+                      </p>
+                    )}
                     {mediaForm.errors.date && (
                       <p className="text-red-400 text-xs mt-1">{mediaForm.errors.date}</p>
                     )}
@@ -960,13 +961,7 @@ export default function AdminMedias({ medias, categories, meta, filters }: Admin
                   {playingMedia.date && (
                     <div className="flex items-center gap-2">
                       <CalendarDays size={16} className="text-slate-500" />
-                      <span>
-                        {new Date(playingMedia.date).toLocaleDateString('fr-FR', {
-                          day: 'numeric',
-                          month: 'long',
-                          year: 'numeric',
-                        })}
-                      </span>
+                      <span>{formatFrenchDate(playingMedia.date, 'long')}</span>
                     </div>
                   )}
                 </div>

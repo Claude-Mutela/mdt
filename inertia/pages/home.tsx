@@ -522,7 +522,7 @@ const Home: FC<HomeProps> = ({
                 <div className="flex items-center gap-3">
                   <span className="h-px w-8 bg-[#C35100]" aria-hidden="true" />
                   <span className="text-[13px] font-semibold uppercase tracking-[0.14em] text-[#9A3412]">
-                    Kinshasa · Matonge
+                    Kinshasa · RDC
                   </span>
                 </div>
 
@@ -534,8 +534,7 @@ const Home: FC<HomeProps> = ({
                 </h1>
 
                 <p className="text-[1rem] sm:text-[1.0625rem] text-[#44403C] leading-[1.6] max-w-[48ch]">
-                  Une communauté locale ancrée dans la Parole, où Dieu transforme des vies en
-                  témoignages vivants.
+                  Un leu où Dieu transforme nos vies en témoignages vivants.
                 </p>
 
                 <div className="flex flex-nowrap items-center gap-2.5 sm:gap-3 pt-1">
@@ -543,7 +542,7 @@ const Home: FC<HomeProps> = ({
                     href="#cultes"
                     className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 sm:px-5 rounded-lg bg-[#C35100] text-white text-[14px] font-semibold hover:bg-[#9A3412] transition-colors whitespace-nowrap touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] focus-visible:ring-offset-2"
                   >
-                    <span>Culte</span>
+                    <span>Nos Cultes</span>
                     <ArrowRight size={16} strokeWidth={2} aria-hidden="true" />
                   </a>
                   <Link

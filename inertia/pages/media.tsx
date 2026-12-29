@@ -1,13 +1,13 @@
 import React, { useState, useEffect } from 'react'
 import { Link, Head } from '@inertiajs/react'
 import { Play, ExternalLink, ArrowRight, X, Film, Images } from 'lucide-react'
-import { DateTime } from 'luxon'
 import {
   isYoutubeUrl,
   getYoutubeEmbedUrl,
   getVideoPlayUrl,
   getVideoThumbnail,
 } from '~/utils/youtube'
+import { formatFrenchDate } from '~/utils/media'
 
 interface Video {
   id: string
@@ -28,21 +28,6 @@ interface GalleryImage {
 }
 
 const YOUTUBE_CHANNEL_URL = 'https://www.youtube.com/@phila_maison_de_temoignages'
-
-/** Parse backend dates (ex: "06 Dec 2026" from Luxon default locale or ISO) into French (ex: "6 déc. 2026") */
-function formatFrenchDate(raw: string | null | undefined): string {
-  if (!raw) return ''
-  const trimmed = raw.trim()
-  if (!trimmed) return ''
-
-  let dt = DateTime.fromFormat(trimmed, 'dd LLL yyyy', { locale: 'en' })
-  if (!dt.isValid) dt = DateTime.fromFormat(trimmed, 'd LLL yyyy', { locale: 'en' })
-  if (!dt.isValid) dt = DateTime.fromFormat(trimmed, 'dd LLL yyyy', { locale: 'fr' })
-  if (!dt.isValid) dt = DateTime.fromISO(trimmed)
-  if (!dt.isValid) return trimmed
-
-  return dt.setLocale('fr').toFormat('d LLL yyyy')
-}
 
 /** Format HH:MM:SS duration into compact M:SS / MM:SS / H:MM:SS */
 function formatDuration(raw: string | null | undefined): string {

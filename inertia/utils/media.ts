@@ -39,22 +39,36 @@ export function sanitizeEmail(raw: string | null | undefined): string | null {
 }
 
 /**
- * Parse backend dates (ex: "06 Dec 2026" from Luxon default locale or ISO)
- * into readable French (ex: "6 déc. 2026").
+ * Parse canonical ISO dates ("YYYY-MM-DD" or ISO timestamp) or legacy FR/EN
+ * formatted strings ("14/10/2026", "06 Dec 2026", "06 déc. 2026") into French
+ * without UTC timezone shift.
  */
-export function formatFrenchDate(raw: string | null | undefined): string {
+export function formatFrenchDate(
+  raw: string | null | undefined,
+  style: 'short' | 'long' = 'short'
+): string {
   if (!raw) return ''
   const trimmed = raw.trim()
   if (!trimmed) return ''
 
-  let dt = DateTime.fromFormat(trimmed, 'dd LLL yyyy', { locale: 'en' })
-  if (!dt.isValid) dt = DateTime.fromFormat(trimmed, 'd LLL yyyy', { locale: 'en' })
+  // 1. Canonical ISO date (YYYY-MM-DD) or ISO datetime — unambiguous, zero UTC shift
+  let dt = /^\d{4}-\d{2}-\d{2}$/.test(trimmed)
+    ? DateTime.fromFormat(trimmed, 'yyyy-MM-dd')
+    : DateTime.fromISO(trimmed)
+
+  // 2. French DD/MM/YYYY fallback (never interpreted as US MM/DD/YYYY)
+  if (!dt.isValid) dt = DateTime.fromFormat(trimmed, 'dd/MM/yyyy')
+  if (!dt.isValid) dt = DateTime.fromFormat(trimmed, 'd/M/yyyy')
+
+  // 3. Legacy formatted strings (FR and EN)
   if (!dt.isValid) dt = DateTime.fromFormat(trimmed, 'dd LLL yyyy', { locale: 'fr' })
   if (!dt.isValid) dt = DateTime.fromFormat(trimmed, 'd LLL yyyy', { locale: 'fr' })
-  if (!dt.isValid) dt = DateTime.fromISO(trimmed)
+  if (!dt.isValid) dt = DateTime.fromFormat(trimmed, 'dd LLL yyyy', { locale: 'en' })
+  if (!dt.isValid) dt = DateTime.fromFormat(trimmed, 'd LLL yyyy', { locale: 'en' })
+
   if (!dt.isValid) return trimmed
 
-  return dt.setLocale('fr').toFormat('d LLL yyyy')
+  return dt.setLocale('fr').toFormat(style === 'long' ? 'd MMMM yyyy' : 'd LLL yyyy')
 }
 
 /** Format HH:MM:SS or MM:SS duration into compact MM:SS or H:MM:SS; rejects invalid or zero values */

@@ -28,6 +28,17 @@ export function sanitizeMediaUrl(raw: string | null | undefined): string | null 
 }
 
 /**
+ * Validate an email address before building a mailto: href (rejects query params, spaces, control chars).
+ */
+export function sanitizeEmail(raw: string | null | undefined): string | null {
+  if (!raw) return null
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed.length > 254) return null
+  if (!/^[^\s@?&#/\\<>]+@[^\s@?&#/\\<>]+\.[^\s@?&#/\\<>]+$/.test(trimmed)) return null
+  return trimmed
+}
+
+/**
  * Parse backend dates (ex: "06 Dec 2026" from Luxon default locale or ISO)
  * into readable French (ex: "6 déc. 2026").
  */

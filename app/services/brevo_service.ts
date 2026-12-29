@@ -190,13 +190,14 @@ export class BrevoService {
         console.error(
           `[BrevoService/Contact] Échec envoi à ${toEmail}. Status: ${response.status}. Erreur: ${errorText}`
         )
-      } else {
-        console.log(
-          `[BrevoService/Contact] E-mail envoyé avec succès à ${toEmail} (Sujet: "${subject}")`
-        )
+        throw new Error(`Brevo contact email failed with status ${response.status}`)
       }
+      console.log(
+        `[BrevoService/Contact] E-mail envoyé avec succès à ${toEmail} (Sujet: "${subject}")`
+      )
     } catch (error) {
       console.error("[BrevoService/Contact] Erreur lors de l'envoi:", error)
+      throw error
     }
   }
 
@@ -216,6 +217,19 @@ export class BrevoService {
       return
     }
 
+    const escapeHtml = (value: string) =>
+      value
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;')
+
+    const safeName = escapeHtml(senderName)
+    const safeEmail = escapeHtml(senderEmail)
+    const safeSubject = escapeHtml(subject)
+    const safeMessage = escapeHtml(message)
+
     const emailSubject = `[Contact MDT] ${subject} — ${senderName}`
     const htmlContent = `
       <div style="font-family: sans-serif; color: #333; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #eee; border-radius: 10px;">
@@ -228,20 +242,20 @@ export class BrevoService {
           <table style="width: 100%; border-collapse: collapse;">
             <tr>
               <td style="padding: 6px 0; font-weight: bold; width: 120px; color: #57534e;">Nom :</td>
-              <td style="padding: 6px 0;">${senderName}</td>
+              <td style="padding: 6px 0;">${safeName}</td>
             </tr>
             <tr>
               <td style="padding: 6px 0; font-weight: bold; color: #57534e;">Email :</td>
-              <td style="padding: 6px 0;"><a href="mailto:${senderEmail}" style="color: #ea580c;">${senderEmail}</a></td>
+              <td style="padding: 6px 0;"><a href="mailto:${safeEmail}" style="color: #ea580c;">${safeEmail}</a></td>
             </tr>
             <tr>
               <td style="padding: 6px 0; font-weight: bold; color: #57534e;">Sujet :</td>
-              <td style="padding: 6px 0;">${subject}</td>
+              <td style="padding: 6px 0;">${safeSubject}</td>
             </tr>
           </table>
           <div style="margin-top: 12px; padding-top: 12px; border-top: 1px solid #fed7aa;">
             <p style="font-weight: bold; color: #57534e; margin-bottom: 6px;">Message :</p>
-            <p style="background: #fff; padding: 12px; border-radius: 6px; line-height: 1.6; white-space: pre-wrap;">${message}</p>
+            <p style="background: #fff; padding: 12px; border-radius: 6px; line-height: 1.6; white-space: pre-wrap;">${safeMessage}</p>
           </div>
         </div>
 

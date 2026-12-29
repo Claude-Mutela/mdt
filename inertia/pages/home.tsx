@@ -1,12 +1,34 @@
 import { FC, useEffect, useRef, useState, useCallback } from 'react'
 import { Head, Link, router } from '@inertiajs/react'
-import { ArrowRight, Calendar, Clock, MapPin, Mail, Play } from 'lucide-react'
+import {
+  ArrowRight,
+  CalendarDays,
+  Clock,
+  MapPin,
+  Mail,
+  Play,
+  Pause,
+  Images,
+  BookOpen,
+  Users,
+  ExternalLink,
+  X,
+} from 'lucide-react'
 import {
   isYoutubeUrl,
+  getYoutubeVideoId,
   getYoutubeEmbedUrl,
   getYoutubeThumbnailUrl,
   isImageUrl,
 } from '~/utils/youtube'
+import { getOptimizedCloudinaryUrl } from '~/utils/cloudinary'
+import {
+  formatFrenchDate,
+  formatSpeaker,
+  formatTitle,
+  handleThumbnailError,
+  sanitizeMediaUrl,
+} from '~/utils/media'
 
 /* ── Types globaux reCAPTCHA ─────────────────────────────────────── */
 declare global {
@@ -21,57 +43,6 @@ declare global {
   }
 }
 
-const CulteCard = ({
-  day,
-  title,
-  description,
-  time,
-  location,
-  highlight = false,
-  tag = 'EN DIRECT',
-}: any) => {
-  return (
-    <div
-      className={`p-8 rounded-2xl flex flex-col justify-between shadow-lg h-full min-h-[260px] transform hover:-translate-y-2 transition-transform duration-300 border ${highlight ? 'bg-[#C35100] text-white border-transparent' : 'bg-white border-slate-100 text-slate-900'}`}
-    >
-      <div>
-        <div className="flex justify-between items-start mb-2">
-          <span className={`font-bold ${highlight ? 'text-white/90' : 'text-slate-600'} text-lg`}>
-            {day}
-          </span>
-          <span
-            className={`text-[10px] font-black uppercase tracking-wider px-3 py-1 rounded-full ${highlight ? 'bg-white/20 text-white' : 'bg-orange-50 text-accent-orange'}`}
-          >
-            {tag}
-          </span>
-        </div>
-        <h3
-          className={`text-2xl font-serif font-black mb-8 ${highlight ? 'text-white' : 'text-slate-900'}`}
-        >
-          {title}
-        </h3>
-      </div>
-      <div className="space-y-4">
-        <div
-          className={`flex items-center gap-3 text-sm ${highlight ? 'text-white/90' : 'text-slate-600'}`}
-        >
-          <span className="font-semibold">{description}</span>
-          <Clock size={16} className="flex-shrink-0" />
-          <span className="font-semibold">{time}</span>
-        </div>
-        <div
-          className={`flex items-start gap-3 text-sm ${highlight ? 'text-white/80' : 'text-slate-500'}`}
-        >
-          <MapPin size={16} className="mt-0.5 flex-shrink-0" />
-          <span className="leading-snug">{location}</span>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-import CloudinaryImage from '~/components/CloudinaryImage'
-
 interface HeroAsset {
   id: number
   name: string
@@ -79,6 +50,7 @@ interface HeroAsset {
   type: 'image' | 'video'
   status: 'active' | 'inactive'
 }
+
 interface LastPreach {
   id: number
   title: string
@@ -92,7 +64,7 @@ interface LastPreach {
 
 interface AgendaItem {
   id: number
-  day: string // "YYYY-MM-DD"
+  day: string
   title: string
   hourStart: string | null
   hourEnd: string | null
@@ -103,51 +75,99 @@ interface AgendaItem {
 interface Ministry {
   id: number
   name: string
+  slug?: string | null
   description: string | null
   urlImg: string | null
   badgeColor: string | null
   tag: string | null
 }
 
-function formatDuration(seconds: number | null): string {
-  if (!seconds) return ''
+interface UpcomingEvent {
+  id: number
+  title: string
+  slug: string | null
+  status: 'ongoing' | 'upcoming'
+  dateLabel: string
+  timeLabel: string
+  dateIso: string | null
+  location: string
+  description: string
+  tag: string
+  image: string
+}
+
+interface LatestAlbum {
+  id: number
+  title: string
+  slug: string
+  coverImg: string | null
+  imgNber: number
+  createdAt: string | null
+}
+
+const DEFAULT_PLACE = "Temple de l'Église — Av. Zoao n°25, Matonge, Kinshasa"
+
+const WEEKLY_CULTES = [
+  {
+    day: 'Dimanche',
+    tag: 'Culte principal',
+    title: 'Culte dominical',
+    subtitle: 'Adoration, louange et prédication',
+    time: '08h00 – 10h00',
+    location: DEFAULT_PLACE,
+    featured: true,
+  },
+  {
+    day: 'Mardi',
+    tag: 'Enseignement',
+    title: 'Mardi Malakisi',
+    subtitle: 'Étude et enseignements bibliques',
+    time: '17h30 – 19h30',
+    location: "Temple de l'Église & direct YouTube",
+    featured: false,
+  },
+  {
+    day: 'Jeudi',
+    tag: 'Intercession',
+    title: 'Jeudi Etoko',
+    subtitle: 'Temps de prière et d’intercession',
+    time: '17h30 – 19h30',
+    location: "Temple de l'Église & direct YouTube",
+    featured: false,
+  },
+] as const
+
+const CLUB_365_STATS = [
+  { value: '66', label: 'Livres' },
+  { value: '1 189', label: 'Chapitres' },
+  { value: '365', label: 'Jours' },
+] as const
+
+function formatDurationSeconds(seconds: number | null): string {
+  if (!seconds || seconds <= 0) return ''
   const h = Math.floor(seconds / 3600)
   const m = Math.floor((seconds % 3600) / 60)
   const s = Math.floor(seconds % 60)
-  if (h > 0) return `${h}h${m.toString().padStart(2, '0')}min`
-  if (m > 0) return `${m}min${s > 0 ? s.toString().padStart(2, '0') + 's' : ''}`
-  return `${s}s`
+  if (h > 0) return `${h}h${String(m).padStart(2, '0')}`
+  if (m > 0) return `${m} min`
+  return `${s} s`
 }
 
-function getCloudinaryUrl(url: string, transformations: string): string {
-  if (!url) return ''
-  if (!url.includes('cloudinary.com')) return url
+function formatAgendaHour(raw: string | null | undefined): string {
+  if (!raw) return ''
+  const match = raw.trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/)
+  if (!match) return raw.trim()
+  return `${match[1].padStart(2, '0')}h${match[2]}`
+}
 
-  // Find the position of '/upload/' in the URL
+function getCloudinaryTransformUrl(url: string, transformations: string): string {
+  if (!url || !url.includes('cloudinary.com')) return url
   const uploadIndex = url.indexOf('/upload/')
   if (uploadIndex === -1) return url
-
-  const prefix = url.substring(0, uploadIndex + 8) // includes '/upload/'
-  const suffix = url.substring(uploadIndex + 8)
-
-  return `${prefix}${transformations}/${suffix}`
+  return `${url.substring(0, uploadIndex + 8)}${transformations}/${url.substring(uploadIndex + 8)}`
 }
 
-const DAYS_FR: Record<string, string> = {
-  '1': 'Lundi',
-  '2': 'Mardi',
-  '3': 'Mercredi',
-  '4': 'Jeudi',
-  '5': 'Vendredi',
-  '6': 'Samedi',
-  '7': 'Dimanche',
-}
-
-/* ── Composant façade YouTube ─────────────────────────────────────────────
- * Affiche une vignette cliquable (img.youtube.com) à la place de l'iframe.
- * L'iframe ne se charge que lors du clic, évitant tout appel réseau
- * vers youtube.com / google.com au chargement de la page.
- * ────────────────────────────────────────────────────────────────────── */
+/* ── Façade YouTube légère (aucun appel iframe avant clic) ── */
 const YoutubeFacade: FC<{
   url: string
   title: string
@@ -155,122 +175,194 @@ const YoutubeFacade: FC<{
 }> = ({ url, title, customThumbnail }) => {
   const [playing, setPlaying] = useState(false)
   const defaultThumbnail = getYoutubeThumbnailUrl(url, 'maxres')
-  const [thumbnailSrc, setThumbnailSrc] = useState<string>(() => {
-    return customThumbnail && isImageUrl(customThumbnail) ? customThumbnail : defaultThumbnail
-  })
+  const safeCustom =
+    customThumbnail && isImageUrl(customThumbnail) ? sanitizeMediaUrl(customThumbnail) : null
+
+  const [thumbnailSrc, setThumbnailSrc] = useState<string>(() => safeCustom || defaultThumbnail)
   const embedSrc = getYoutubeEmbedUrl(url, true)
 
   useEffect(() => {
-    setThumbnailSrc(
-      customThumbnail && isImageUrl(customThumbnail) ? customThumbnail : defaultThumbnail
-    )
-  }, [customThumbnail, defaultThumbnail])
+    setThumbnailSrc(safeCustom || defaultThumbnail)
+  }, [safeCustom, defaultThumbnail])
 
   const handleImageError = () => {
-    if (thumbnailSrc === customThumbnail) {
+    if (safeCustom && thumbnailSrc === safeCustom) {
       setThumbnailSrc(defaultThumbnail)
     } else if (thumbnailSrc.includes('maxresdefault.jpg')) {
       setThumbnailSrc(getYoutubeThumbnailUrl(url, 'hq'))
+    } else {
+      setThumbnailSrc('/mdt-banner.jpg')
     }
   }
 
   return (
-    <div className="aspect-video relative bg-black">
-      {playing ? (
-        <iframe
-          className="absolute inset-0 w-full h-full"
-          src={embedSrc}
-          title={title}
-          frameBorder="0"
-          referrerPolicy="strict-origin-when-cross-origin"
-          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-          allowFullScreen
-        />
-      ) : (
-        <button
-          type="button"
-          onClick={() => setPlaying(true)}
-          className="absolute inset-0 w-full h-full group/play focus:outline-none"
-          aria-label={`Regarder sur YouTube : ${title}`}
-        >
-          {/* Vignette */}
-          {thumbnailSrc ? (
-            <img
-              src={thumbnailSrc}
-              alt={title}
-              className="w-full h-full object-cover transition-transform duration-500 group-hover/play:scale-105"
-              loading="lazy"
-              decoding="async"
-              crossOrigin="anonymous"
-              referrerPolicy="no-referrer"
-              onError={handleImageError}
-            />
-          ) : (
-            <div className="w-full h-full bg-gradient-to-br from-slate-900 to-slate-800" />
-          )}
-
-          {/* Overlay sombre */}
-          <div className="absolute inset-0 bg-black/30 group-hover/play:bg-black/10 transition-colors duration-300" />
-
-          {/* Bouton Play */}
-          <div className="absolute inset-0 flex items-center justify-center">
-            <div
-              className="w-20 h-20 rounded-full bg-white/90 backdrop-blur-sm flex items-center justify-center shadow-2xl
-                            group-hover/play:scale-110 group-hover/play:bg-white transition-all duration-300"
+    <div className="overflow-hidden rounded-xl border border-[#E6E0D6] bg-[#1C1917]">
+      {playing && (
+        <div className="flex items-center justify-between gap-2 px-3.5 py-2 border-b border-white/10 bg-[#1C1917]">
+          <p className="text-[13px] font-semibold text-white truncate min-w-0">{title}</p>
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href={url}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Ouvrir sur YouTube (ouvre un nouvel onglet)"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px] px-3 rounded-lg border border-white/20 bg-white/5 hover:bg-[#C35100] hover:border-[#C35100] text-white text-[13px] font-semibold transition-colors whitespace-nowrap touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
             >
-              {/* Triangle play YouTube-style */}
-              <svg
-                className="w-8 h-8 text-primary ml-1"
-                fill="currentColor"
-                viewBox="0 0 24 24"
-                aria-hidden="true"
-              >
-                <path d="M8 5v14l11-7z" />
-              </svg>
-            </div>
+              <span className="hidden sm:inline">Ouvrir sur YouTube</span>
+              <ExternalLink size={14} aria-hidden="true" />
+            </a>
+            <button
+              type="button"
+              onClick={() => setPlaying(false)}
+              aria-label="Fermer le lecteur vidéo"
+              className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] rounded-lg border border-white/20 bg-white/5 hover:bg-[#C35100] hover:border-[#C35100] text-white transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+              <X size={18} strokeWidth={2} aria-hidden="true" />
+            </button>
           </div>
+        </div>
+      )}
 
-          {/* Badge YouTube */}
-          <div
-            className="absolute bottom-4 right-4 flex items-center gap-1.5 bg-black/70 backdrop-blur-sm
-                          text-white text-xs font-bold px-3 py-1.5 rounded-full"
+      <div className="relative aspect-video w-full bg-[#1C1917]">
+        {playing ? (
+          <iframe
+            className="absolute inset-0 w-full h-full"
+            src={embedSrc}
+            title={title}
+            referrerPolicy="strict-origin-when-cross-origin"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+            allowFullScreen
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() => setPlaying(true)}
+            aria-label={`Regarder sur YouTube : ${title}`}
+            className="group absolute inset-0 w-full h-full text-left touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#C35100]"
           >
-            <svg
-              className="w-4 h-4 text-red-500"
-              fill="currentColor"
-              viewBox="0 0 24 24"
+            {thumbnailSrc ? (
+              <img
+                src={thumbnailSrc}
+                alt={title}
+                width={1280}
+                height={720}
+                loading="lazy"
+                decoding="async"
+                referrerPolicy="no-referrer"
+                onError={handleImageError}
+                className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.02] motion-reduce:transition-none motion-reduce:transform-none"
+              />
+            ) : (
+              <div className="w-full h-full bg-[#1C1917]" />
+            )}
+
+            <span
               aria-hidden="true"
+              className="absolute bottom-4 left-4 inline-flex items-center gap-2 min-h-[44px] px-4 rounded-lg bg-[#1C1917]/85 text-white text-[14px] font-semibold transition-colors group-hover:bg-[#C35100]"
             >
-              <path d="M23.495 6.205a3.007 3.007 0 0 0-2.088-2.088c-1.87-.501-9.396-.501-9.396-.501s-7.507-.01-9.396.501A3.007 3.007 0 0 0 .527 6.205a31.247 31.247 0 0 0-.522 5.805 31.247 31.247 0 0 0 .522 5.783 3.007 3.007 0 0 0 2.088 2.088c1.868.502 9.396.502 9.396.502s7.506 0 9.396-.502a3.007 3.007 0 0 0 2.088-2.088 31.247 31.247 0 0 0 .5-5.783 31.247 31.247 0 0 0-.5-5.805zM9.609 15.601V8.408l6.264 3.602z" />
-            </svg>
-            Regarder sur YouTube
-          </div>
-        </button>
+              <Play size={16} className="fill-current" />
+              <span>Regarder le message</span>
+            </span>
+          </button>
+        )}
+      </div>
+
+      {playing && (
+        <div className="px-3.5 py-2.5 border-t border-white/10 bg-[#1C1917] flex flex-wrap items-center justify-between gap-2 text-[13px] text-[#D6CEC2]">
+          <span>Un souci de lecture sur mobile ?</span>
+          <a
+            href={url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 font-semibold text-[#FDBA74] hover:text-white underline underline-offset-4 touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white rounded-sm"
+          >
+            <span>Ouvrir dans l'app YouTube</span>
+            <ExternalLink size={13} aria-hidden="true" />
+          </a>
+        </div>
       )}
     </div>
   )
 }
 
-const Home: FC<{
-  activeHero: HeroAsset | null
-  lastPreach: LastPreach | null
-  weekAgendas: AgendaItem[]
-  allMinistries: Ministry[]
-  currentWeekLabel: string
+interface HomeProps {
+  activeHero?: HeroAsset | null
+  lastPreach?: LastPreach | null
+  weekAgendas?: AgendaItem[]
+  allMinistries?: Ministry[]
+  upcomingEvents?: UpcomingEvent[]
+  latestAlbums?: LatestAlbum[]
+  currentWeekLabel?: string
+  todayIso?: string
   recaptchaSiteKey?: string
-}> = ({
-  activeHero,
-  lastPreach,
-  weekAgendas,
-  allMinistries,
-  currentWeekLabel,
+}
+
+const Home: FC<HomeProps> = ({
+  activeHero = null,
+  lastPreach = null,
+  weekAgendas = [],
+  allMinistries = [],
+  upcomingEvents = [],
+  latestAlbums = [],
+  currentWeekLabel = '',
+  todayIso = '',
   recaptchaSiteKey = '',
 }) => {
-  const sliderRef = useRef<HTMLDivElement>(null)
+  /* ── Hero Video Playback & Reduced Motion ── */
+  const heroVideoRef = useRef<HTMLVideoElement>(null)
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false)
+  const [isHeroVideoPaused, setIsHeroVideoPaused] = useState(false)
+  const [videoReady, setVideoReady] = useState(false)
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
+    setPrefersReducedMotion(mq.matches)
+    if (mq.matches) {
+      heroVideoRef.current?.pause()
+      setIsHeroVideoPaused(true)
+    }
+    const onChange = (e: MediaQueryListEvent) => {
+      setPrefersReducedMotion(e.matches)
+      if (e.matches) {
+        heroVideoRef.current?.pause()
+        setIsHeroVideoPaused(true)
+      }
+    }
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const loadVideo = () => setVideoReady(true)
+    const idleWin = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
+      cancelIdleCallback?: (id: number) => void
+    }
+    if (typeof idleWin.requestIdleCallback === 'function') {
+      const id = idleWin.requestIdleCallback(loadVideo, { timeout: 1000 })
+      return () => idleWin.cancelIdleCallback?.(id)
+    }
+    const timer = globalThis.setTimeout(loadVideo, 600)
+    return () => globalThis.clearTimeout(timer)
+  }, [])
+
+  const toggleHeroVideo = () => {
+    const el = heroVideoRef.current
+    if (!el) return
+    if (el.paused) {
+      el.play().catch(() => setIsHeroVideoPaused(true))
+    } else {
+      el.pause()
+    }
+  }
 
   /* ── Newsletter reCAPTCHA ── */
+  const newsletterSectionRef = useRef<HTMLElement>(null)
   const newsletterRecaptchaRef = useRef<HTMLDivElement>(null)
   const newsletterWidgetRef = useRef<number | null>(null)
+  const [loadRecaptcha, setLoadRecaptcha] = useState(false)
   const [newsletterToken, setNewsletterToken] = useState('')
   const [newsletterEmail, setNewsletterEmail] = useState('')
   const [newsletterSent, setNewsletterSent] = useState(false)
@@ -281,43 +373,34 @@ const Home: FC<{
     if (
       !newsletterRecaptchaRef.current ||
       !recaptchaSiteKey ||
-      newsletterWidgetRef.current !== null
-    )
+      newsletterWidgetRef.current !== null ||
+      typeof window.grecaptcha?.render !== 'function'
+    ) {
       return
-    newsletterWidgetRef.current = window.grecaptcha.render(newsletterRecaptchaRef.current, {
-      'sitekey': recaptchaSiteKey,
-      'theme': 'light',
-      'callback': (token: string) => setNewsletterToken(token),
-      'expired-callback': () => setNewsletterToken(''),
-      'error-callback': () => setNewsletterToken(''),
-    })
-  }, [recaptchaSiteKey])
-
-  const [loadRecaptcha, setLoadRecaptcha] = useState(false)
-  const [videoReady, setVideoReady] = useState(false)
-  const newsletterSectionRef = useRef<HTMLElement>(null)
-
-  useEffect(() => {
-    // Active la vidéo en arrière-plan sur tous les appareils (mobile et desktop)
-    // dès que le navigateur a terminé le premier rendu de la page
-    const loadVideo = () => setVideoReady(true)
-    if (typeof window !== 'undefined') {
-      if ('requestIdleCallback' in window) {
-        const id = (window as any).requestIdleCallback(loadVideo, { timeout: 1200 })
-        return () => (window as any).cancelIdleCallback(id)
-      } else {
-        const timer = setTimeout(loadVideo, 800)
-        return () => clearTimeout(timer)
-      }
     }
-  }, [])
+    try {
+      newsletterWidgetRef.current = window.grecaptcha.render(newsletterRecaptchaRef.current, {
+        'sitekey': recaptchaSiteKey,
+        'theme': 'light',
+        'callback': (token: string) => {
+          setNewsletterToken(token)
+          setNewsletterError(null)
+        },
+        'expired-callback': () => setNewsletterToken(''),
+        'error-callback': () => {
+          setNewsletterToken('')
+          setNewsletterError('La vérification anti-robot a échoué. Rechargez la page et réessayez.')
+        },
+      })
+    } catch {
+      setNewsletterError('Impossible de charger la vérification anti-robot. Réessayez plus tard.')
+    }
+  }, [recaptchaSiteKey])
 
   useEffect(() => {
     if (loadRecaptcha) return
     const el = newsletterSectionRef.current
-    if (!el || !('IntersectionObserver' in window)) {
-      return
-    }
+    if (!el || !('IntersectionObserver' in window)) return
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries[0].isIntersecting) {
@@ -333,8 +416,15 @@ const Home: FC<{
 
   useEffect(() => {
     if (!loadRecaptcha || newsletterSent || !recaptchaSiteKey) return
-    if (window.grecaptcha) {
+    if (typeof window.grecaptcha?.render === 'function') {
       renderNewsletterWidget()
+      return
+    }
+    const grecaptchaWithReady = window.grecaptcha as
+      | { ready?: (cb: () => void) => void }
+      | undefined
+    if (typeof grecaptchaWithReady?.ready === 'function') {
+      grecaptchaWithReady.ready(renderNewsletterWidget)
       return
     }
     window.onRecaptchaLoad = renderNewsletterWidget
@@ -344,17 +434,21 @@ const Home: FC<{
       script.src = 'https://www.google.com/recaptcha/api.js?onload=onRecaptchaLoad&render=explicit'
       script.async = true
       script.defer = true
+      script.onerror = () => {
+        setNewsletterError(
+          "Le module anti-robot n'a pas pu se charger. Désactivez votre bloqueur ou réessayez."
+        )
+      }
       document.head.appendChild(script)
     }
     return () => {
-      delete (window as any).onRecaptchaLoad
+      delete (window as unknown as { onRecaptchaLoad?: () => void }).onRecaptchaLoad
     }
   }, [loadRecaptcha, newsletterSent, recaptchaSiteKey, renderNewsletterWidget])
 
   function handleNewsletterSubmit(e: React.FormEvent) {
     e.preventDefault()
-    if (!newsletterEmail) return
-    if (newsletterLoading) return
+    if (!newsletterEmail || newsletterLoading) return
 
     setNewsletterError(null)
     setNewsletterLoading(true)
@@ -365,16 +459,24 @@ const Home: FC<{
       {
         preserveState: true,
         preserveScroll: true,
-        onSuccess: () => {
+        onSuccess: (page) => {
+          const flash = (page.props as { flash?: { error?: string; success?: string } }).flash
+          if (flash?.error) {
+            setNewsletterError(flash.error)
+            if (recaptchaSiteKey && newsletterWidgetRef.current !== null) {
+              window.grecaptcha?.reset(newsletterWidgetRef.current)
+              setNewsletterToken('')
+            }
+            return
+          }
           setNewsletterSent(true)
-          setNewsletterLoading(false)
         },
         onError: () => {
-          setNewsletterError('Une erreur est survenue. Veuillez réessayer.')
-          setNewsletterLoading(false)
-          // Reset du widget reCAPTCHA
+          setNewsletterError(
+            "L'inscription n'a pas pu aboutir. Vérifiez votre adresse et réessayez."
+          )
           if (recaptchaSiteKey && newsletterWidgetRef.current !== null) {
-            window.grecaptcha.reset(newsletterWidgetRef.current)
+            window.grecaptcha?.reset(newsletterWidgetRef.current)
             setNewsletterToken('')
           }
         },
@@ -383,857 +485,963 @@ const Home: FC<{
     )
   }
 
-  useEffect(() => {
-    const interval = setInterval(() => {
-      if (sliderRef.current) {
-        const slider = sliderRef.current
-        const scrollDistance = slider.children[0]?.clientWidth
-          ? slider.children[0].clientWidth + 24
-          : 344
+  const safeHeroPath = activeHero ? sanitizeMediaUrl(activeHero.filePath) : null
+  const heroPoster =
+    activeHero && activeHero.type === 'video' && safeHeroPath?.includes('cloudinary.com')
+      ? getCloudinaryTransformUrl(
+          safeHeroPath.replace(/\.[^/.]+$/, '.jpg'),
+          'so_0,w_960,q_auto,f_auto'
+        ) || '/mdt-banner.webp'
+      : '/mdt-banner.webp'
 
-        // If we reached the end, go back to start
-        if (slider.scrollLeft >= slider.scrollWidth - slider.clientWidth - 10) {
-          slider.scrollTo({ left: 0, behavior: 'smooth' })
-        } else {
-          // Otherwise scroll by the width of one card + gap
-          slider.scrollTo({ left: slider.scrollLeft + scrollDistance, behavior: 'smooth' })
-        }
-      }
-    }, 4000)
-
-    return () => clearInterval(interval)
-  }, [])
+  const featuredMinistries = allMinistries.slice(0, 6)
+  const safePreachUrl = lastPreach ? sanitizeMediaUrl(lastPreach.url) : null
+  const isYoutubePreach = Boolean(
+    lastPreach &&
+    lastPreach.format === 'video' &&
+    safePreachUrl &&
+    isYoutubeUrl(safePreachUrl) &&
+    getYoutubeVideoId(safePreachUrl)
+  )
 
   return (
     <>
       <Head title="Phila Maison de Témoignages">
         <meta
           name="description"
-          content="Bienvenue à Phila Maison de Témoignages (MDT), un lieu où Dieu transforme des vies en témoignages vivants. Rejoignez-nous pour nos cultes, nos enseignements et partagez notre communion fraternelle."
+          content="Bienvenue à Phila Maison de Témoignages (MDT) à Kinshasa : cultes hebdomadaires, enseignements, ministères, événements et vie de la communauté."
         />
       </Head>
 
-      {/* Hero Section */}
-      <section className="relative h-[500px] md:h-[600px] flex items-center justify-center text-white text-center overflow-hidden">
-        <div className="absolute inset-0 z-0">
-          {activeHero ? (
-            activeHero.type === 'video' ? (
-              <video
-                autoPlay
-                muted
-                loop
-                playsInline
-                preload="none"
-                poster={
-                  getCloudinaryUrl(
-                    activeHero.filePath.replace(/\.[^/.]+$/, '.jpg'),
-                    'so_0,w_854,q_auto,f_auto'
-                  ) || '/mdt-banner.webp'
-                }
-                className="w-full h-full object-cover"
-                key={activeHero.id}
-              >
-                {videoReady && (
-                  <>
-                    <source
-                      src={getCloudinaryUrl(activeHero.filePath, 'w_1280,q_auto,f_auto')}
-                      media="(min-width: 1024px)"
-                    />
-                    <source
-                      src={getCloudinaryUrl(activeHero.filePath, 'w_854,q_auto,f_auto')}
-                      media="(min-width: 640px)"
-                    />
-                    <source src={getCloudinaryUrl(activeHero.filePath, 'w_480,q_auto,f_auto')} />
-                  </>
-                )}
-              </video>
-            ) : (
-              <picture className="w-full h-full">
-                <source
-                  srcSet={getCloudinaryUrl(activeHero.filePath, 'w_1920,q_auto,f_auto')}
-                  media="(min-width: 1024px)"
-                />
-                <source
-                  srcSet={getCloudinaryUrl(activeHero.filePath, 'w_1024,q_auto,f_auto')}
-                  media="(min-width: 640px)"
-                />
-                <img
-                  src={getCloudinaryUrl(activeHero.filePath, 'w_640,q_auto,f_auto')}
-                  alt={activeHero.name}
-                  className="w-full h-full object-cover"
-                  loading="eager"
-                  fetchPriority="high"
-                  decoding="async"
-                />
-              </picture>
-            )
-          ) : (
-            <video
-              autoPlay
-              muted
-              loop
-              playsInline
-              preload="none"
-              poster="/mdt-banner.webp"
-              className="w-full h-full object-cover"
-            >
-              {videoReady && <source src="/mardi-malakisi-ministeres.mp4" type="video/mp4" />}
-            </video>
-          )}
-          <div className="absolute inset-0 bg-black/35"></div>
-        </div>
-        <div className="relative z-10 max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 mt-4 animate-in fade-in slide-in-from-bottom-8 duration-1000">
-          <h1 className="text-4xl md:text-6xl font-serif font-bold mb-6 tracking-tight leading-tight">
-            Bienvenue à la Maison de Témoignages
-          </h1>
-          <p className="text-lg md:text-3xl text-gray-200 mb-10 max-w-2xl mx-auto">
-            Un lieu où Dieu Transforme Nos Vies en Témoignages Vivants
-          </p>
-          {/* <p className="text-lg md:text-3xl text-gray-200 mb-10 max-w-2xl mx-auto">
-            Rejoignez la Maison de Témoignages pour vivre une expérience authentique de louange, de partage et de foi.
-          </p> */}
-          <div className="flex flex-col sm:flex-row gap-4 justify-center">
-            <Link
-              href="/#cultes"
-              className="px-8 py-3.5 bg-primary text-white font-semibold rounded-lg hover:bg-primary-light transition-all shadow-lg hover:shadow-xl transform hover:-translate-y-1"
-            >
-              Nos cultes
-            </Link>
-            <Link
-              href="/a-propos"
-              className="px-8 py-3.5 bg-white text-primary font-semibold rounded-lg hover:bg-gray-50 transition-all shadow-lg hover:shadow-xl transform hover:-translate-y-1"
-            >
-              A propos de nous
-            </Link>
-          </div>
-        </div>
-      </section>
-
-      {/* About Section */}
-      <section className="py-12 lg:py-20 bg-white px-4">
-        <div className="max-w-6xl mx-auto grid lg:grid-cols-2 gap-10 lg:gap-16 items-center">
-          <div className="relative">
-            <div className="absolute -inset-4 bg-primary/5 rounded-3xl rotate-3" />
-            <img
-              className="relative w-full aspect-[4/3] object-cover rounded-2xl shadow-2xl"
-              src="/about-mdt-church.webp"
-              alt="Communauté de l'église Phila MDT"
-              loading="lazy"
-              decoding="async"
-              width="800"
-              height="600"
-            />
-          </div>
-          <div className="space-y-6">
-            <div className="space-y-2">
-              <span className="text-primary font-black uppercase tracking-widest text-xs">
-                À propos de nous
-              </span>
-              <h2 className="text-slate-900 text-2xl md:text-5xl font-black font-serif leading-tight">
-                Qui sommes-nous ?
-              </h2>
-            </div>
-            <p className="text-slate-600 text-lg leading-relaxed">
-              L'église PHILA est bien plus qu'un bâtiment, c'est une communauté authentique,
-              passionnée par les témoignages de vie et la croissance spirituelle. Nous croyons en
-              une foi qui transforme les cœurs et restaure les familles.
-            </p>
-            <p className="text-slate-600 text-base leading-relaxed">
-              Depuis notre fondation, notre désir est de voir chacun découvrir son identité en
-              Christ et manifester l'amour de Dieu dans sa sphère d'influence.
-            </p>
-            <Link
-              href="/a-propos"
-              className="flex items-center gap-2 text-primary font-bold hover:gap-4 transition-all"
-            >
-              En savoir plus sur nous
-              <ArrowRight size={18} />
-            </Link>
-          </div>
-        </div>
-      </section>
-
-      {/* Latest Sermon Section */}
-      <section className="py-12 lg:py-20 bg-background-off px-4 border-y border-slate-100">
-        <div className="max-w-6xl mx-auto">
-          <div className="flex flex-col md:flex-row justify-between items-end gap-6 mb-10">
-            <div className="space-y-2">
-              <span className="text-primary font-black uppercase tracking-widest text-xs">
-                Message récent
-              </span>
-              <h2 className="text-slate-900 text-2xl sm:text-3xl md:text-4xl font-black font-serif">
-                Dernière prédication
-              </h2>
-              <p className="text-slate-500">
-                Revivez notre dernier moment d'enseignement et d'édification.
-              </p>
-            </div>
-            <Link
-              href="/allContent"
-              className="flex items-center gap-2 text-primary font-bold hover:gap-4 transition-all"
-            >
-              Voir tous les messages
-              <ArrowRight size={18} />
-            </Link>
-          </div>
-
-          {lastPreach ? (
-            <>
-              {/* Lecteur média */}
-              <div className="relative group rounded-3xl overflow-hidden shadow-2xl bg-black max-w-5xl mx-auto">
-                {lastPreach.url && lastPreach.format === 'video' && isYoutubeUrl(lastPreach.url) ? (
-                  <YoutubeFacade
-                    url={lastPreach.url}
-                    title={lastPreach.title}
-                    customThumbnail={lastPreach.file}
-                  />
-                ) : lastPreach.url && lastPreach.format === 'video' ? (
-                  <div className="aspect-video">
-                    <video
-                      controls
-                      className="w-full h-full object-cover"
-                      preload="metadata"
-                      poster={
-                        lastPreach.file && isImageUrl(lastPreach.file)
-                          ? lastPreach.file
-                          : undefined
-                      }
-                    >
-                      <source src={getCloudinaryUrl(lastPreach.url, 'q_auto,f_auto')} />
-                      Votre navigateur ne supporte pas la lecture vidéo.
-                    </video>
-                  </div>
-                ) : lastPreach.url &&
-                  (lastPreach.format === 'audio' || lastPreach.format === 'podcast') ? (
-                  <div className="flex flex-col items-center justify-center gap-6 p-10 md:p-16 bg-gradient-to-br from-slate-900 to-slate-800">
-                    <div className="w-24 h-24 rounded-full bg-primary/20 flex items-center justify-center ring-4 ring-primary/30">
-                      <Play size={40} className="text-primary ml-2" />
-                    </div>
-                    <p className="text-white/70 text-sm font-semibold uppercase tracking-widest">
-                      {lastPreach.format === 'podcast' ? 'Podcast' : 'Audio'}
-                    </p>
-                    <audio controls className="w-full max-w-lg" preload="metadata">
-                      <source src={lastPreach.url} />
-                      Votre navigateur ne supporte pas la lecture audio.
-                    </audio>
-                  </div>
-                ) : (
-                  /* Fallback texte / pas de media */
-                  <div className="flex flex-col items-center justify-center gap-4 p-12 bg-gradient-to-br from-slate-900 to-slate-800 aspect-video">
-                    <div className="w-20 h-20 rounded-full bg-white/10 flex items-center justify-center">
-                      <Play size={36} className="text-white/50 ml-1" />
-                    </div>
-                    <p className="text-white/50 text-sm">
-                      Contenu textuel — consultez nos ressources en ligne
-                    </p>
-                  </div>
-                )}
-              </div>
-
-              {/* Métadonnées */}
-              <div className="mt-8 max-w-5xl mx-auto grid md:grid-cols-3 gap-8 items-start">
-                <div className="md:col-span-2 space-y-3">
-                  <h3 className="text-2xl font-black font-serif text-slate-900">
-                    {lastPreach.title}
-                  </h3>
-                  {lastPreach.date && (
-                    <div className="flex items-center gap-2 text-slate-500 text-sm">
-                      <Calendar size={14} className="text-primary" />
-                      <span>
-                        {new Date(lastPreach.date).toLocaleDateString('fr-FR', {
-                          day: 'numeric',
-                          month: 'long',
-                          year: 'numeric',
-                        })}
-                      </span>
-                    </div>
-                  )}
+      <div className="min-h-screen bg-[#F8F6F2] text-[#1C1917]">
+        {/* 1. Compact 2-Column Editorial Hero (white block) */}
+        <section className="bg-white border-b border-[#E6E0D6] pt-6 pb-8 sm:pt-8 sm:pb-12">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+              <div className="lg:col-span-6 space-y-5">
+                <div className="flex items-center gap-3">
+                  <span className="h-px w-8 bg-[#C35100]" aria-hidden="true" />
+                  <span className="text-[13px] font-semibold uppercase tracking-[0.14em] text-[#9A3412]">
+                    Kinshasa · Matonge
+                  </span>
                 </div>
-                <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm space-y-4">
-                  {lastPreach.orateur && (
-                    <div className="flex items-center gap-3 text-slate-600">
-                      <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center">
-                        <Play size={18} className="text-primary" />
-                      </div>
-                      <div>
-                        <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                          Orateur
-                        </p>
-                        <p className="font-bold text-slate-900">{lastPreach.orateur}</p>
-                      </div>
-                    </div>
-                  )}
-                  {lastPreach.duree != null && lastPreach.duree > 0 && (
-                    <div className="flex items-center gap-3 text-slate-600">
-                      <div className="w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center">
-                        <Clock size={16} className="text-slate-500" />
-                      </div>
-                      <div>
-                        <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                          Durée
-                        </p>
-                        <p className="font-bold text-slate-900">
-                          {formatDuration(lastPreach.duree)}
-                        </p>
-                      </div>
-                    </div>
-                  )}
-                  <Link
-                    href="/allContent"
-                    className="flex items-center justify-center gap-2 w-full px-4 py-3 rounded-xl bg-primary text-white font-bold text-sm hover:bg-primary-light transition-all"
+
+                <h1
+                  className="font-bold text-[#1C1917] leading-[1.08] tracking-[-0.025em] text-balance"
+                  style={{ fontSize: 'clamp(2rem, 1.4rem + 2.4vw, 3.25rem)' }}
+                >
+                  Bienvenue à la Maison de Témoignages
+                </h1>
+
+                <p className="text-[1rem] sm:text-[1.0625rem] text-[#44403C] leading-[1.6] max-w-[48ch]">
+                  Une communauté locale ancrée dans la Parole, où Dieu transforme des vies en
+                  témoignages vivants.
+                </p>
+
+                <div className="flex flex-nowrap items-center gap-2.5 sm:gap-3 pt-1">
+                  <a
+                    href="#cultes"
+                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 sm:px-5 rounded-lg bg-[#C35100] text-white text-[14px] font-semibold hover:bg-[#9A3412] transition-colors whitespace-nowrap touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] focus-visible:ring-offset-2"
                   >
-                    Tous les messages
-                    <ArrowRight size={16} />
+                    <span>Culte</span>
+                    <ArrowRight size={16} strokeWidth={2} aria-hidden="true" />
+                  </a>
+                  <Link
+                    href="/a-propos"
+                    className="inline-flex items-center justify-center min-h-[44px] px-4 sm:px-5 rounded-lg border border-[#D6CEC2] bg-white text-[#1C1917] text-[14px] font-semibold hover:border-[#C35100] hover:text-[#9A3412] transition-colors whitespace-nowrap touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100]"
+                  >
+                    À propos de nous
                   </Link>
                 </div>
               </div>
-            </>
-          ) : (
-            /* Fallback : aucune prédication en base */
-            <div className="max-w-5xl mx-auto flex flex-col items-center justify-center gap-6 py-20 text-center">
-              <div className="w-20 h-20 rounded-full bg-primary/10 flex items-center justify-center">
-                <Play size={36} className="text-primary ml-1" />
-              </div>
-              <p className="text-slate-500 text-lg">
-                Aucune prédication disponible pour le moment.
-              </p>
-              <Link
-                href="/allContent"
-                className="flex items-center gap-2 text-primary font-bold hover:gap-4 transition-all"
-              >
-                Voir tous les messages <ArrowRight size={18} />
-              </Link>
-            </div>
-          )}
-        </div>
-      </section>
 
-      {/* Schedule Section */}
-      <section id="cultes" className="py-12 lg:py-20 bg-white px-4">
-        <div className="max-w-6xl mx-auto">
-          <div className="flex flex-col md:flex-row justify-between items-end gap-6 mb-8 lg:mb-12">
-            <div className="space-y-2">
-              <h2 className="text-slate-900 text-4xl font-black font-serif">
-                Programme des cultes
-              </h2>
-              <p className="text-slate-500">
-                Rejoignez-nous pour nos temps de célébration et d'enseignement.
-              </p>
-            </div>
-            {/* <Link href="/agenda" className="flex items-center gap-2 px-6 py-3 rounded-xl border-2 border-primary/20 text-primary font-bold hover:bg-primary hover:text-white transition-all">
-              Voir tout l'agenda
-              <Calendar size={18} />
-            </Link> */}
-          </div>
-          <div className="grid md:grid-cols-3 gap-8">
-            <CulteCard
-              day="Dimanche"
-              title="Culte Dominical"
-              description="Adoration et Célébration"
-              time="08h:00 - 10h:00"
-              location="Temple de l'église située sur l'avenue Zoao n°25 Q/Matongo dans la commune de Kalamu"
-              highlight
-            />
-            <CulteCard
-              day="Mardi"
-              title="Mardi Malakisi"
-              description="Enseignements Bibliques"
-              time="17:30 - 19h:30"
-              location="Temple de l'église & Live"
-              tag="Enseignement"
-            />
-            <CulteCard
-              day="Jeudi"
-              title="Jeudi Etoko"
-              description="Moment des fortes prières sur les nattes"
-              time="17h:30 - 19:30"
-              location="Temple de l'église & Live"
-              tag="Intercession"
-            />
-          </div>
-        </div>
-      </section>
-
-      {/* Agenda Preview Section – dynamique */}
-      <section className="py-12 lg:py-20 bg-background-off px-4 border-t border-slate-100">
-        <div className="max-w-6xl mx-auto">
-          <div className="flex flex-col md:flex-row justify-between items-end gap-6 mb-10">
-            <div className="space-y-2">
-              <span className="text-primary font-black uppercase tracking-widest text-xs">
-                Agenda de la semaine
-              </span>
-              <h2 className="text-slate-900 text-4xl font-black font-serif">
-                Cette semaine à Phila MDT
-              </h2>
-              <p className="text-slate-500">
-                {currentWeekLabel} · Ne manquez aucun rendez-vous spirituel.
-              </p>
-            </div>
-            <Link
-              href="/agenda"
-              className="flex items-center gap-2 px-6 py-3 rounded-xl bg-primary text-white font-bold hover:bg-primary-light transition-all shadow-lg shadow-primary/20 shrink-0"
-            >
-              Voir l'agenda complet
-              <Calendar size={18} />
-            </Link>
-          </div>
-
-          {weekAgendas && weekAgendas.length > 0 ? (
-            (() => {
-              // Groupe les événements par jour
-              const todayISO = new Date().toISOString().slice(0, 10)
-              const grouped: Record<string, AgendaItem[]> = {}
-              weekAgendas.forEach((item) => {
-                if (!grouped[item.day]) grouped[item.day] = []
-                grouped[item.day].push(item)
-              })
-              return (
-                <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5">
-                  {Object.entries(grouped).map(([date, items]) => {
-                    const isToday = date === todayISO
-                    const dateObj = new Date(date + 'T00:00:00')
-                    const dayNum = String(dateObj.getDay() === 0 ? 7 : dateObj.getDay())
-                    const dayName = DAYS_FR[dayNum] ?? date
-                    return (
-                      <Link
-                        key={date}
-                        href="/agenda"
-                        className={`group p-6 rounded-2xl border-2 bg-white hover:shadow-xl transition-all duration-300 hover:-translate-y-1 flex flex-col gap-4 ${
-                          isToday
-                            ? 'border-primary/40 shadow-md shadow-primary/10'
-                            : 'border-slate-100'
-                        }`}
+              {/* Right column: Active Hero Media 16:9 */}
+              <div className="lg:col-span-6">
+                <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-[#E6E0D6] bg-[#EAE4DA]">
+                  {activeHero && activeHero.type === 'image' && safeHeroPath ? (
+                    <img
+                      src={getOptimizedCloudinaryUrl(safeHeroPath, {
+                        width: 1280,
+                        height: 720,
+                        crop: 'fill',
+                      })}
+                      alt={activeHero.name || 'Phila Maison de Témoignages'}
+                      width={1280}
+                      height={720}
+                      fetchPriority="high"
+                      decoding="async"
+                      onError={handleThumbnailError}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : prefersReducedMotion ? (
+                    <img
+                      src={heroPoster}
+                      alt={activeHero?.name || 'Culte à Phila Maison de Témoignages'}
+                      width={1280}
+                      height={720}
+                      fetchPriority="high"
+                      decoding="async"
+                      onError={handleThumbnailError}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <>
+                      <video
+                        ref={heroVideoRef}
+                        autoPlay
+                        muted
+                        loop
+                        playsInline
+                        preload="none"
+                        poster={heroPoster}
+                        onPlay={() => setIsHeroVideoPaused(false)}
+                        onPause={() => setIsHeroVideoPaused(true)}
+                        aria-label={activeHero?.name || 'Aperçu de Phila Maison de Témoignages'}
+                        className="w-full h-full object-cover"
+                        key={activeHero?.id ?? 'default-hero-video'}
                       >
-                        <div className="flex items-center justify-between">
-                          <span
-                            className={`text-[10px] font-black uppercase tracking-widest px-3 py-1 rounded-lg ${
-                              isToday ? 'bg-primary text-white' : 'bg-slate-100 text-slate-500'
-                            }`}
-                          >
-                            {isToday ? "Aujourd'hui" : dayName}
-                          </span>
-                          <span className="text-slate-400 text-xs font-bold">
-                            {dateObj.toLocaleDateString('fr-FR', {
-                              day: 'numeric',
-                              month: 'short',
-                            })}
-                          </span>
-                        </div>
-                        <div className="space-y-3">
-                          {items.map((ev) => (
-                            <div key={ev.id} className="flex flex-col gap-1">
-                              <h3
-                                className={`text-lg font-black font-serif transition-colors ${
-                                  isToday
-                                    ? 'text-primary'
-                                    : 'text-slate-900 group-hover:text-primary'
-                                }`}
-                              >
-                                {ev.title}
-                              </h3>
-                              {ev.category && (
-                                <span className="text-[10px] font-bold uppercase tracking-widest text-primary/80 bg-primary/10 px-2 py-0.5 rounded w-max">
-                                  {ev.category.name}
-                                </span>
-                              )}
-                              {(ev.hourStart || ev.hourEnd) && (
-                                <div className="flex items-center gap-2 text-slate-500 text-sm">
-                                  <Clock size={13} className="text-primary" />
-                                  <span className="font-semibold">
-                                    {ev.hourStart}
-                                    {ev.hourEnd ? ` – ${ev.hourEnd}` : ''}
-                                  </span>
-                                </div>
-                              )}
-                              {ev.place && (
-                                <div className="flex items-center gap-2 text-slate-400 text-xs">
-                                  <MapPin size={12} />
-                                  <span>{ev.place}</span>
-                                </div>
-                              )}
-                            </div>
+                        {videoReady &&
+                          (activeHero && activeHero.type === 'video' && safeHeroPath ? (
+                            <>
+                              <source
+                                src={getCloudinaryTransformUrl(
+                                  safeHeroPath,
+                                  'w_1280,q_auto,f_auto'
+                                )}
+                                media="(min-width: 1024px)"
+                              />
+                              <source
+                                src={getCloudinaryTransformUrl(safeHeroPath, 'w_854,q_auto,f_auto')}
+                                media="(min-width: 640px)"
+                              />
+                              <source
+                                src={getCloudinaryTransformUrl(safeHeroPath, 'w_480,q_auto,f_auto')}
+                              />
+                            </>
+                          ) : (
+                            <source src="/mardi-malakisi-ministeres.mp4" type="video/mp4" />
                           ))}
-                        </div>
-                        <div className="mt-auto pt-2 flex justify-end">
-                          <ArrowRight
-                            size={16}
-                            className="text-primary opacity-0 group-hover:opacity-100 transition-opacity"
-                          />
-                        </div>
-                      </Link>
-                    )
-                  })}
+                      </video>
+
+                      <button
+                        type="button"
+                        onClick={toggleHeroVideo}
+                        aria-label={
+                          isHeroVideoPaused ? 'Lire la vidéo' : 'Mettre la vidéo en pause'
+                        }
+                        aria-pressed={isHeroVideoPaused}
+                        className="absolute bottom-3 right-3 inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-lg bg-[#1C1917]/80 text-white hover:bg-[#C35100] transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                      >
+                        {isHeroVideoPaused ? (
+                          <Play size={16} className="fill-current ml-0.5" aria-hidden="true" />
+                        ) : (
+                          <Pause size={16} aria-hidden="true" />
+                        )}
+                      </button>
+                    </>
+                  )}
                 </div>
-              )
-            })()
-          ) : (
-            <div className="flex flex-col items-center justify-center gap-4 py-16 text-center">
-              <div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center">
-                <Calendar size={28} className="text-primary" />
               </div>
-              <p className="text-slate-500">Aucun événement prévu cette semaine.</p>
+            </div>
+          </div>
+        </section>
+
+        {/* 2. Programme des cultes & Agenda de la semaine (warm neutral #F8F6F2) */}
+        <section id="cultes" className="scroll-mt-24 py-14 sm:py-20">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[#E3DDD3]">
+              <div className="space-y-1.5">
+                <p className="text-[13px] font-semibold uppercase tracking-[0.14em] text-[#9A3412]">
+                  Nos rendez-vous
+                </p>
+                <h2 className="text-[1.5rem] sm:text-[1.875rem] font-bold text-[#1C1917] leading-[1.2] tracking-[-0.015em]">
+                  Programme des cultes
+                </h2>
+                <p className="text-[1rem] text-[#57534E] leading-[1.55]">
+                  {currentWeekLabel || 'Rejoignez-nous chaque semaine au temple ou en direct.'}
+                </p>
+              </div>
+
               <Link
                 href="/agenda"
-                className="flex items-center gap-2 text-primary font-bold hover:gap-4 transition-all"
+                className="inline-flex items-center gap-2 min-h-[44px] self-start sm:self-auto text-[14px] font-semibold text-[#9A3412] hover:text-[#1C1917] transition-colors whitespace-nowrap touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] rounded-md"
               >
-                Voir tout l'agenda <ArrowRight size={16} />
+                <CalendarDays size={16} aria-hidden="true" />
+                <span>Voir l'agenda complet</span>
+                <ArrowRight size={15} aria-hidden="true" />
               </Link>
             </div>
-          )}
-        </div>
-      </section>
 
-      {/* Club 365 Section */}
-      <section className="py-12 lg:py-20 bg-slate-900 px-4 overflow-hidden relative">
-        {/* Decorative glows */}
-        <div className="absolute top-0 left-0 w-96 h-96 bg-primary/15 rounded-full blur-3xl -translate-x-1/2 -translate-y-1/2 pointer-events-none" />
-        <div className="absolute bottom-0 right-0 w-96 h-96 bg-primary/20 rounded-full blur-3xl translate-x-1/2 translate-y-1/2 pointer-events-none" />
-
-        <div className="max-w-6xl mx-auto relative z-10 grid lg:grid-cols-2 gap-10 lg:gap-16 items-center">
-          {/* Left – Description */}
-          <div className="space-y-8">
-            {/* Badge */}
-            <div className="inline-flex items-center gap-3">
-              <span className="relative flex h-3 w-3">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75" />
-                <span className="relative inline-flex rounded-full h-3 w-3 bg-primary" />
-              </span>
-              <span className="text-primary-light font-black uppercase tracking-widest text-xs">
-                Formation Biblique · Maturité Chrétienne
-              </span>
-            </div>
-
-            <div className="space-y-4">
-              <h2 className="text-white text-4xl md:text-5xl font-black font-serif leading-tight">
-                Club <span className="text-primary-light">365</span>
-              </h2>
-              <p className="text-white/70 text-lg leading-relaxed">
-                Le Club 365 est notre programme de lecture intégrale de la Bible en une année.
-                Chaque jour, un passage, un chapitre, une rencontre avec la Parole de Dieu. Un
-                voyage spirituel structuré pour grandir en connaissance, en foi et en maturité
-                chrétienne.
-              </p>
-              <p className="text-white/60 text-base leading-relaxed">
-                Que vous soyez débutant ou croyant aguerri, le Club 365 vous guide pas à pas à
-                travers les 66 livres de la Bible.{' '}
-                <span className="text-white font-semibold">
-                  Une discipline quotidienne qui transforme votre vie.
-                </span>
-              </p>
-            </div>
-
-            {/* Stats */}
-            <div className="space-y-4">
-              <p className="text-white/50 uppercase text-xs font-black tracking-widest">
-                Le défi en chiffres
-              </p>
-              <div className="grid grid-cols-3 gap-3">
-                {[
-                  { value: '66', label: 'Livres de la Bible' },
-                  { value: '1 189', label: 'Chapitres à lire' },
-                  { value: '365', label: 'Jours pour y arriver' },
-                ].map((stat) => (
-                  <div
-                    key={stat.label}
-                    className="flex flex-col items-center justify-center p-4 rounded-2xl bg-white/5 border border-white/10 text-center gap-1"
-                  >
-                    <p className="text-primary-light font-black text-2xl leading-none">
-                      {stat.value}
-                    </p>
-                    <p className="text-white/50 text-[10px] uppercase tracking-wider font-bold leading-snug">
-                      {stat.label}
-                    </p>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
+              {WEEKLY_CULTES.map((culte) => (
+                <article
+                  key={culte.day}
+                  className={`flex flex-col h-full rounded-xl border bg-white p-6 ${
+                    culte.featured
+                      ? 'border-[#C35100]/50 border-t-2 border-t-[#C35100]'
+                      : 'border-[#E6E0D6]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[13px] font-semibold text-[#9A3412]">{culte.day}</span>
+                    <span className="inline-flex items-center rounded-md border border-[#EED2BE] bg-[#FDF3EC] px-2.5 py-0.5 text-[12px] font-semibold text-[#9A3412]">
+                      {culte.tag}
+                    </span>
                   </div>
-                ))}
-              </div>
-            </div>
 
-            {/* CTA Button */}
-            <Link
-              href="/contact"
-              className="inline-flex items-center gap-3 px-8 py-4 bg-primary text-white font-bold rounded-xl hover:bg-primary-light transition-all shadow-lg shadow-primary/30 hover:shadow-primary/50 hover:-translate-y-0.5 transform duration-300"
-            >
-              Rejoindre le Club 365
-              <ArrowRight size={18} />
-            </Link>
-          </div>
+                  <h3 className="mt-3 text-[1.25rem] font-bold text-[#1C1917] leading-snug">
+                    {culte.title}
+                  </h3>
+                  <p className="mt-1.5 mb-6 text-[14px] text-[#57534E] leading-[1.55]">
+                    {culte.subtitle}
+                  </p>
 
-          {/* Right – Club 365 Image */}
-          <div className="relative h-[420px] lg:h-[520px] rounded-3xl overflow-hidden shadow-2xl group">
-            <img
-              src="/club.webp"
-              alt="Club 365 - Lecture intégrale de la Bible"
-              loading="lazy"
-              decoding="async"
-              width="600"
-              height="520"
-              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700 brightness-75"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-slate-900/90 via-slate-900/30 to-transparent" />
-            {/* Badge overlay */}
-            <div className="absolute top-6 left-6 flex items-center gap-2 bg-black/50 backdrop-blur-md border border-white/10 px-4 py-2 rounded-full">
-              <span className="relative flex h-2.5 w-2.5">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75" />
-                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-primary" />
-              </span>
-              <span className="text-white text-xs font-bold">Programme annuel en cours</span>
-            </div>
-            {/* Club 365 brand overlay */}
-            <div className="absolute top-6 right-6 bg-primary rounded-2xl px-4 py-3 shadow-xl">
-              <p className="text-white font-black text-2xl leading-none font-serif">club</p>
-              <p className="text-white/90 font-black text-3xl leading-none">365</p>
-            </div>
-            {/* Bottom card */}
-            {/* <div className="absolute bottom-0 left-0 right-0 p-6">
-              <div className="bg-black/60 backdrop-blur-md border border-white/10 rounded-2xl p-5 space-y-2">
-                <p className="text-primary-light font-black uppercase text-xs tracking-widest">
-                  Guide de la lecture annuelle
-                </p>
-                <p className="text-white font-bold text-xl font-serif">
-                  Toute la Bible en 365 jours
-                </p>
-                <p className="text-white/60 text-sm">
-                  Formation · Maturité · Connaissance · Transformation
-                </p>
-              </div>
-            </div> */}
-          </div>
-        </div>
-      </section>
-
-      {/* Ministries Slider Section */}
-      <section className="py-12 lg:py-20 bg-background-off px-4 overflow-hidden border-t border-slate-100">
-        <div className="max-w-6xl mx-auto mb-8 lg:mb-10">
-          <h2 className="text-slate-900 text-4xl font-black font-serif mb-2">Nos Ministères</h2>
-          <p className="text-slate-500">Il y a une place pour chacun à l'Église Phila MDT.</p>
-        </div>
-
-        <div className="max-w-6xl mx-auto">
-          <div
-            ref={sliderRef}
-            className="flex gap-6 overflow-x-auto snap-x snap-mandatory pb-8 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-          >
-            {allMinistries
-              ? allMinistries.map((min) => (
-                  <div
-                    key={min.id}
-                    className="shrink-0 w-[320px] md:w-[360px] snap-start bg-white rounded-2xl overflow-hidden border border-slate-100 shadow-sm hover:shadow-xl transition-shadow duration-300 flex flex-col group"
-                  >
-                    <div className="h-48 relative overflow-hidden bg-slate-100">
-                      {/* <img src={min.urlImg ?? undefined} alt={min.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" /> */}
-                      <CloudinaryImage
-                        src={min.urlImg || '/mdt-banner.jpg'}
-                        width={400}
-                        height={300}
-                        alt={min.name}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                      />
-                      <div
-                        className={`absolute bottom-3 left-4 px-3 py-1 rounded-[6px] text-[10px] font-black uppercase tracking-wider text-white ${min.badgeColor}`}
-                      >
-                        {min.tag}
-                      </div>
+                  <div className="mt-auto pt-4 border-t border-[#ECE7DF] space-y-2">
+                    <div className="flex items-center gap-2 text-[14px] font-semibold text-[#1C1917] tabular-nums">
+                      <Clock size={14} aria-hidden="true" className="text-[#C35100] shrink-0" />
+                      <span>{culte.time}</span>
                     </div>
-                    <div className="p-6 flex flex-col flex-grow">
-                      <h3 className="font-serif font-black text-xl text-slate-900 mb-2 group-hover:text-primary transition-colors">
-                        {min.name}
-                      </h3>
-                      <p className="text-sm text-slate-500 leading-relaxed mb-6 flex-grow">
-                        {min.description}
+                    <div className="flex items-start gap-2 text-[13px] text-[#57534E] leading-snug">
+                      <MapPin
+                        size={14}
+                        aria-hidden="true"
+                        className="text-[#8C8278] shrink-0 mt-0.5"
+                      />
+                      <span>{culte.location}</span>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+
+            {/* Dynamic weekly agenda strip (only when items exist this week) */}
+            {weekAgendas.length > 0 && (
+              <div className="rounded-xl border border-[#E6E0D6] bg-white p-5 sm:p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#ECE7DF]">
+                  <h3 className="text-[1rem] font-bold text-[#1C1917]">
+                    Au programme cette semaine
+                  </h3>
+                  <span className="text-[13px] text-[#57534E] tabular-nums">
+                    {weekAgendas.length} rendez-vous
+                  </span>
+                </div>
+
+                <ul className="divide-y divide-[#ECE7DF]">
+                  {weekAgendas.slice(0, 5).map((item) => {
+                    const isToday = Boolean(todayIso && item.day === todayIso)
+                    const fStart = formatAgendaHour(item.hourStart)
+                    const fEnd = formatAgendaHour(item.hourEnd)
+                    const timeStr = fStart && fEnd ? `${fStart} – ${fEnd}` : fStart
+
+                    return (
+                      <li
+                        key={item.id}
+                        className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                      >
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
+                          <time
+                            dateTime={item.day}
+                            className={`text-[13px] font-semibold tabular-nums whitespace-nowrap ${
+                              isToday ? 'text-[#C35100]' : 'text-[#57534E]'
+                            }`}
+                          >
+                            {isToday ? "Aujourd'hui" : formatFrenchDate(item.day)}
+                          </time>
+                          <span className="text-[15px] font-semibold text-[#1C1917] truncate">
+                            {formatTitle(item.title)}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-3 text-[13px] text-[#57534E] tabular-nums shrink-0">
+                          {timeStr && <span className="font-medium text-[#1C1917]">{timeStr}</span>}
+                          <span className="truncate max-w-[220px]">
+                            {item.place?.trim() || "Temple de l'Église"}
+                          </span>
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+
+                {weekAgendas.length > 5 && (
+                  <div className="pt-2 border-t border-[#ECE7DF]">
+                    <Link
+                      href="/agenda"
+                      className="inline-flex items-center gap-1.5 min-h-[44px] text-[13px] font-semibold text-[#9A3412] hover:text-[#1C1917] transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] rounded-md"
+                    >
+                      <span>
+                        Et {weekAgendas.length - 5} autre{weekAgendas.length - 5 > 1 ? 's' : ''} sur
+                        l'agenda
+                      </span>
+                      <ArrowRight size={14} aria-hidden="true" />
+                    </Link>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* 3. Dernière prédication (white block) */}
+        <section className="py-14 sm:py-20 bg-white border-y border-[#E6E0D6]">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[#ECE7DF]">
+              <div className="space-y-1.5">
+                <p className="text-[13px] font-semibold uppercase tracking-[0.14em] text-[#9A3412]">
+                  Médiathèque
+                </p>
+                <h2 className="text-[1.5rem] sm:text-[1.875rem] font-bold text-[#1C1917] leading-[1.2] tracking-[-0.015em]">
+                  Dernière prédication
+                </h2>
+                <p className="text-[1rem] text-[#57534E] leading-[1.55]">
+                  Revivez notre dernier culte dominical et accédez à tous nos enseignements.
+                </p>
+              </div>
+
+              <Link
+                href="/allContent"
+                className="inline-flex items-center gap-2 min-h-[44px] self-start sm:self-auto text-[14px] font-semibold text-[#9A3412] hover:text-[#1C1917] transition-colors whitespace-nowrap touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] rounded-md"
+              >
+                <span>Tous les contenus</span>
+                <ArrowRight size={15} aria-hidden="true" />
+              </Link>
+            </div>
+
+            {lastPreach ? (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+                <div className="lg:col-span-8">
+                  {isYoutubePreach && safePreachUrl ? (
+                    <YoutubeFacade
+                      url={safePreachUrl}
+                      title={formatTitle(lastPreach.title)}
+                      customThumbnail={lastPreach.file}
+                    />
+                  ) : safePreachUrl && lastPreach.format === 'video' ? (
+                    <div className="aspect-video w-full overflow-hidden rounded-xl border border-[#E6E0D6] bg-black">
+                      <video
+                        controls
+                        className="w-full h-full object-contain"
+                        preload="metadata"
+                        poster={
+                          lastPreach.file && isImageUrl(lastPreach.file)
+                            ? sanitizeMediaUrl(lastPreach.file) || undefined
+                            : undefined
+                        }
+                      >
+                        <source src={getCloudinaryTransformUrl(safePreachUrl, 'q_auto,f_auto')} />
+                        Votre navigateur ne supporte pas la lecture vidéo.
+                      </video>
+                    </div>
+                  ) : safePreachUrl &&
+                    (lastPreach.format === 'audio' || lastPreach.format === 'podcast') ? (
+                    <div className="rounded-xl border border-[#E6E0D6] bg-[#1C1917] p-8 sm:p-10 flex flex-col items-center gap-5 text-center">
+                      <span className="text-[13px] font-semibold uppercase tracking-[0.12em] text-[#FDBA74]">
+                        {lastPreach.format === 'podcast' ? 'Podcast' : 'Audio'}
+                      </span>
+                      <p className="text-[1.25rem] font-bold text-white">
+                        {formatTitle(lastPreach.title)}
+                      </p>
+                      <audio controls className="w-full max-w-md" preload="metadata">
+                        <source src={safePreachUrl} />
+                        Votre navigateur ne supporte pas la lecture audio.
+                      </audio>
+                    </div>
+                  ) : (
+                    <div className="aspect-video w-full rounded-xl border border-dashed border-[#D6CEC2] bg-[#FAF8F5] flex flex-col items-center justify-center p-6 text-center">
+                      <p className="text-[1rem] font-semibold text-[#1C1917]">
+                        {formatTitle(lastPreach.title)}
                       </p>
                       <Link
-                        href="/ministries"
-                        className="text-primary font-bold text-sm hover:text-primary-light transition-colors flex items-center gap-1 w-max group-hover:gap-2"
+                        href="/allContent"
+                        className="mt-4 inline-flex items-center justify-center min-h-[44px] px-4 rounded-lg bg-[#C35100] text-white text-[14px] font-semibold hover:bg-[#9A3412] transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] focus-visible:ring-offset-2"
                       >
-                        En savoir plus
-                        <ArrowRight size={16} />
+                        Consulter la médiathèque
                       </Link>
                     </div>
-                  </div>
-                ))
-              : null}
-          </div>
-        </div>
-      </section>
-
-      {/* Cellules Section */}
-      <section className="py-12 lg:py-20 bg-primary/5 px-4 overflow-hidden relative">
-        <div className="max-w-6xl mx-auto relative z-10 grid lg:grid-cols-2 gap-10 lg:gap-16 items-center">
-          {/* Left – Image */}
-          <div className="relative h-[420px] lg:h-[520px] rounded-3xl overflow-hidden shadow-2xl group order-2 lg:order-1">
-            <img
-              src="/hospitalite-mdt.webp"
-              alt="Cellules de maison - Phila MDT"
-              loading="lazy"
-              decoding="async"
-              width="600"
-              height="520"
-              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-slate-900/80 via-transparent to-transparent" />
-            <div className="absolute bottom-0 left-0 right-0 p-6">
-              <div className="bg-white/90 backdrop-blur-md border border-white/20 rounded-2xl p-5 space-y-2 shadow-lg">
-                <p className="text-primary font-black uppercase text-xs tracking-widest">
-                  Proximité
-                </p>
-                <p className="text-slate-900 font-bold text-xl font-serif">
-                  Une famille spirituelle près de chez vous
-                </p>
-                <p className="text-slate-600 text-sm">
-                  Des rencontres conviviales pour grandir ensemble
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Right – Description */}
-          <div className="space-y-8 order-1 lg:order-2">
-            <div className="inline-flex items-center gap-3 px-4 py-2 bg-primary/10 text-primary rounded-full">
-              <span className="font-black uppercase tracking-widest text-xs">
-                Communion Fraternelle
-              </span>
-            </div>
-
-            <div className="space-y-4">
-              <h2 className="text-slate-900 text-4xl md:text-5xl font-black font-serif leading-tight">
-                Nos Cellules de <span className="text-primary">Maison</span>
-              </h2>
-              <p className="text-slate-600 text-lg leading-relaxed">
-                L'église, ce n'est pas seulement le dimanche au temple ! Rejoignez l'une de nos
-                cellules réparties à travers la ville pour vivre la communion fraternelle, partager
-                la Parole et prier ensemble dans un cadre plus intime.
-              </p>
-              <p className="text-slate-600 text-base leading-relaxed">
-                Les cellules de maison sont le lieu idéal pour grandir spirituellement, tisser des
-                liens forts avec d'autres croyants et développer vos dons. Il y a forcément une
-                cellule près de chez vous.
-              </p>
-            </div>
-
-            <Link
-              href="/cellules"
-              className="inline-flex items-center gap-3 px-8 py-4 bg-primary text-white font-bold rounded-xl hover:bg-primary-dark transition-all shadow-lg hover:shadow-xl hover:-translate-y-0.5 transform duration-300"
-            >
-              En savoir plus
-              <ArrowRight size={18} />
-            </Link>
-          </div>
-        </div>
-      </section>
-
-      {/* Newsletter Section */}
-      <section ref={newsletterSectionRef} className="py-12 lg:py-20 px-4">
-        <div className="max-w-6xl mx-auto rounded-3xl bg-primary text-white p-8 relative overflow-hidden sm:p-12 lg:p-16 lg:py-20 shadow-2xl">
-          <div className="absolute top-0 right-0 w-64 h-64 bg-white/10 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2 pointer-events-none" />
-          <div className="absolute bottom-0 left-0 w-64 h-64 bg-black/10 rounded-full blur-3xl translate-y-1/2 -translate-x-1/2 pointer-events-none" />
-
-          <div className="relative z-10 grid md:grid-cols-2 gap-10 lg:gap-16 items-center">
-            <div className="space-y-6">
-              <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/20 text-white text-sm font-bold tracking-wider uppercase mb-2">
-                <Mail size={16} /> Restons Connectés
-              </div>
-              <h2 className="text-3xl md:text-4xl lg:text-5xl font-black font-serif leading-tight">
-                Abonnez-vous à notre Newsletter
-              </h2>
-              <p className="text-lg text-white/80 leading-relaxed max-w-md">
-                Recevez nos dernières actualités, des mots d'encouragement et nos annonces
-                directement dans votre boîte e-mail.
-              </p>
-            </div>
-
-            <div className="w-full max-w-md md:ml-auto">
-              {newsletterSent ? (
-                /* ── Confirmation ── */
-                <div className="flex flex-col items-center gap-4 py-6 text-center">
-                  <div className="w-16 h-16 rounded-full bg-white/20 flex items-center justify-center">
-                    <Mail size={32} className="text-white" />
-                  </div>
-                  <p className="text-xl font-black text-white">Merci !</p>
-                  <p className="text-white/80 text-sm leading-relaxed">
-                    Votre abonnement a bien été enregistré. Vous recevrez bientôt nos nouvelles.
-                  </p>
+                  )}
                 </div>
-              ) : (
-                /* ── Formulaire ── */
-                <form className="flex flex-col gap-4" onSubmit={handleNewsletterSubmit}>
-                  <input
-                    id="newsletter-email"
-                    type="email"
-                    value={newsletterEmail}
-                    onChange={(e) => setNewsletterEmail(e.target.value)}
-                    placeholder="Votre adresse e-mail…"
-                    required
-                    onFocus={() => setLoadRecaptcha(true)}
-                    className="w-full px-6 py-4 rounded-xl text-slate-900 bg-white placeholder:text-slate-400 focus:outline-none focus:ring-4 focus:ring-white/30 transition-all font-medium border-0"
-                  />
 
-                  {/* ── Widget reCAPTCHA ── */}
-                  {recaptchaSiteKey && (
-                    <div className="flex justify-start sm:justify-start">
+                <div className="lg:col-span-4 rounded-xl border border-[#E6E0D6] bg-[#FAF8F5] p-6 space-y-5">
+                  <div className="space-y-2">
+                    <span className="inline-flex items-center rounded-md border border-[#EED2BE] bg-[#FDF3EC] px-2.5 py-0.5 text-[12px] font-semibold text-[#9A3412]">
+                      Culte dominical
+                    </span>
+                    <h3 className="text-[1.25rem] font-bold text-[#1C1917] leading-snug">
+                      {formatTitle(lastPreach.title)}
+                    </h3>
+                  </div>
+
+                  <dl className="space-y-3 pt-4 border-t border-[#ECE7DF] text-[14px]">
+                    <div>
+                      <dt className="text-[12px] font-semibold uppercase tracking-[0.08em] text-[#57534E]">
+                        Orateur
+                      </dt>
+                      <dd className="mt-0.5 font-semibold text-[#1C1917]">
+                        {formatSpeaker(lastPreach.orateur)}
+                      </dd>
+                    </div>
+
+                    {lastPreach.date && (
+                      <div>
+                        <dt className="text-[12px] font-semibold uppercase tracking-[0.08em] text-[#57534E]">
+                          Date
+                        </dt>
+                        <dd className="mt-0.5 font-medium text-[#44403C] tabular-nums">
+                          <time dateTime={lastPreach.date}>
+                            {formatFrenchDate(lastPreach.date)}
+                          </time>
+                        </dd>
+                      </div>
+                    )}
+
+                    {lastPreach.duree != null && lastPreach.duree > 0 && (
+                      <div>
+                        <dt className="text-[12px] font-semibold uppercase tracking-[0.08em] text-[#57534E]">
+                          Durée
+                        </dt>
+                        <dd className="mt-0.5 font-medium text-[#44403C] tabular-nums">
+                          {formatDurationSeconds(lastPreach.duree)}
+                        </dd>
+                      </div>
+                    )}
+                  </dl>
+
+                  <div className="pt-2 flex flex-col gap-2.5">
+                    <Link
+                      href="/media"
+                      className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-lg bg-[#C35100] text-white text-[14px] font-semibold hover:bg-[#9A3412] transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] focus-visible:ring-offset-2"
+                    >
+                      <span>Ouvrir la médiathèque</span>
+                      <ArrowRight size={15} aria-hidden="true" />
+                    </Link>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-dashed border-[#D6CEC2] bg-[#FAF8F5] py-12 px-6 text-center space-y-3">
+                <p className="text-[1rem] font-semibold text-[#1C1917]">
+                  Aucune prédication publiée pour le moment
+                </p>
+                <Link
+                  href="/media"
+                  className="inline-flex items-center justify-center min-h-[44px] px-5 rounded-lg bg-[#C35100] text-white text-[14px] font-semibold hover:bg-[#9A3412] transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] focus-visible:ring-offset-2"
+                >
+                  Accéder à la médiathèque
+                </Link>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* 4. Événements à venir (warm neutral #F8F6F2) */}
+        <section className="py-14 sm:py-20">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[#E3DDD3]">
+              <div className="space-y-1.5">
+                <p className="text-[13px] font-semibold uppercase tracking-[0.14em] text-[#9A3412]">
+                  Temps forts
+                </p>
+                <h2 className="text-[1.5rem] sm:text-[1.875rem] font-bold text-[#1C1917] leading-[1.2] tracking-[-0.015em]">
+                  Événements à venir
+                </h2>
+                <p className="text-[1rem] text-[#57534E] leading-[1.55]">
+                  Séminaires, conférences et rassemblements spéciaux de l'église.
+                </p>
+              </div>
+
+              <Link
+                href="/evenements"
+                className="inline-flex items-center gap-2 min-h-[44px] self-start sm:self-auto text-[14px] font-semibold text-[#9A3412] hover:text-[#1C1917] transition-colors whitespace-nowrap touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] rounded-md"
+              >
+                <span>Tous les événements</span>
+                <ArrowRight size={15} aria-hidden="true" />
+              </Link>
+            </div>
+
+            {upcomingEvents.length > 0 ? (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
+                {upcomingEvents.map((ev) => {
+                  const safeImg = sanitizeMediaUrl(ev.image)
+                  const formattedTitle = formatTitle(ev.title)
+                  const cardContent = (
+                    <>
+                      <div className="aspect-video w-full overflow-hidden bg-[#EAE4DA] shrink-0">
+                        {safeImg ? (
+                          <img
+                            src={getOptimizedCloudinaryUrl(safeImg, {
+                              width: 640,
+                              height: 360,
+                              crop: 'fill',
+                            })}
+                            alt={formattedTitle}
+                            width={640}
+                            height={360}
+                            loading="lazy"
+                            decoding="async"
+                            onError={handleThumbnailError}
+                            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03] motion-reduce:transition-none motion-reduce:transform-none"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-[#8C8278]">
+                            <CalendarDays size={30} strokeWidth={1.5} aria-hidden="true" />
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex flex-col flex-1 p-5 min-w-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center rounded-md border border-[#EED2BE] bg-[#FDF3EC] px-2.5 py-0.5 text-[12px] font-semibold text-[#9A3412]">
+                            {ev.tag}
+                          </span>
+                          <span className="text-[12px] font-semibold text-[#57534E]">
+                            {ev.status === 'ongoing' ? 'En cours' : 'À venir'}
+                          </span>
+                        </div>
+                        <h3 className="mt-3 mb-4 text-[1.0625rem] font-bold text-[#1C1917] leading-snug line-clamp-2 group-hover:text-[#9A3412] transition-colors">
+                          {formattedTitle}
+                        </h3>
+                        <div className="mt-auto pt-4 border-t border-[#ECE7DF] space-y-1 text-[13px] text-[#57534E] tabular-nums">
+                          {ev.dateLabel && (
+                            <p className="font-semibold text-[#1C1917]">{ev.dateLabel}</p>
+                          )}
+                          {ev.timeLabel && <p>{ev.timeLabel}</p>}
+                        </div>
+                      </div>
+                    </>
+                  )
+
+                  return (
+                    <article key={ev.id} className="h-full">
+                      {ev.slug ? (
+                        <Link
+                          href={`/evenements/${encodeURIComponent(ev.slug)}`}
+                          className="group flex flex-col h-full rounded-xl border border-[#E6E0D6] bg-white overflow-hidden hover:border-[#C35100]/55 transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100]"
+                        >
+                          {cardContent}
+                        </Link>
+                      ) : (
+                        <div className="flex flex-col h-full rounded-xl border border-[#E6E0D6] bg-white overflow-hidden">
+                          {cardContent}
+                        </div>
+                      )}
+                    </article>
+                  )
+                })}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-dashed border-[#D6CEC2] bg-white py-12 px-6 text-center space-y-3">
+                <p className="text-[1rem] font-semibold text-[#1C1917]">
+                  Aucun événement spécial programmé pour le moment
+                </p>
+                <p className="text-[14px] text-[#57534E] max-w-md mx-auto">
+                  Parcourez nos archives d'événements ou consultez l'agenda hebdomadaire.
+                </p>
+                <div className="flex flex-wrap justify-center gap-3 pt-2">
+                  <Link
+                    href="/evenements"
+                    className="inline-flex items-center justify-center min-h-[44px] px-5 rounded-lg border border-[#D6CEC2] bg-white text-[#1C1917] text-[14px] font-semibold hover:border-[#C35100] hover:text-[#9A3412] transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] focus-visible:ring-offset-2"
+                  >
+                    Voir les événements
+                  </Link>
+                  <Link
+                    href="/agenda"
+                    className="inline-flex items-center justify-center min-h-[44px] px-5 rounded-lg bg-[#C35100] text-white text-[14px] font-semibold hover:bg-[#9A3412] transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] focus-visible:ring-offset-2"
+                  >
+                    Agenda de la semaine
+                  </Link>
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* 5. Nos ministères (white block — replaces auto-scroll slider) */}
+        <section className="py-14 sm:py-20 bg-white border-y border-[#E6E0D6]">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[#ECE7DF]">
+              <div className="space-y-1.5">
+                <p className="text-[13px] font-semibold uppercase tracking-[0.14em] text-[#9A3412]">
+                  Servir ensemble
+                </p>
+                <h2 className="text-[1.5rem] sm:text-[1.875rem] font-bold text-[#1C1917] leading-[1.2] tracking-[-0.015em]">
+                  Nos ministères
+                </h2>
+                <p className="text-[1rem] text-[#57534E] leading-[1.55]">
+                  Chaque membre peut s'engager dans une équipe selon ses dons.
+                </p>
+              </div>
+
+              <Link
+                href="/ministries"
+                className="inline-flex items-center gap-2 min-h-[44px] self-start sm:self-auto text-[14px] font-semibold text-[#9A3412] hover:text-[#1C1917] transition-colors whitespace-nowrap touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] rounded-md"
+              >
+                <span>Tous les ministères</span>
+                <ArrowRight size={15} aria-hidden="true" />
+              </Link>
+            </div>
+
+            {featuredMinistries.length > 0 ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 items-stretch">
+                {featuredMinistries.map((min) => {
+                  const formattedName = formatTitle(min.name)
+                  const safeImg = sanitizeMediaUrl(min.urlImg)
+                  const href = min.slug
+                    ? `/ministeres/${encodeURIComponent(min.slug)}`
+                    : '/ministries'
+
+                  return (
+                    <article key={min.id} className="h-full">
+                      <Link
+                        href={href}
+                        className="group flex flex-col h-full rounded-xl border border-[#E6E0D6] bg-white overflow-hidden hover:border-[#C35100]/55 transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100]"
+                      >
+                        <div className="aspect-[4/3] w-full overflow-hidden bg-[#EAE4DA] shrink-0">
+                          {safeImg ? (
+                            <img
+                              src={getOptimizedCloudinaryUrl(safeImg, {
+                                width: 640,
+                                height: 480,
+                                crop: 'fill',
+                              })}
+                              alt={formattedName}
+                              width={640}
+                              height={480}
+                              loading="lazy"
+                              decoding="async"
+                              onError={handleThumbnailError}
+                              className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03] motion-reduce:transition-none motion-reduce:transform-none"
+                            />
+                          ) : (
+                            <div
+                              aria-hidden="true"
+                              className="w-full h-full flex items-center justify-center bg-[#F2ECE3] text-[#9A3412] text-2xl font-bold"
+                            >
+                              {formattedName.charAt(0).toUpperCase()}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex flex-col flex-1 p-5 min-w-0">
+                          {min.tag && (
+                            <span className="self-start mb-2.5 inline-flex items-center rounded-md border border-[#EED2BE] bg-[#FDF3EC] px-2.5 py-0.5 text-[12px] font-semibold text-[#9A3412]">
+                              {min.tag}
+                            </span>
+                          )}
+                          <h3 className="text-[1.0625rem] font-bold text-[#1C1917] leading-snug line-clamp-2 group-hover:text-[#9A3412] transition-colors">
+                            {formattedName}
+                          </h3>
+                          <p className="mt-2 mb-5 text-[14px] text-[#57534E] leading-[1.55] line-clamp-2">
+                            {min.description?.trim() || 'Découvrez le rôle de cette équipe.'}
+                          </p>
+                          <span className="mt-auto pt-3 border-t border-[#ECE7DF] inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#9A3412] group-hover:text-[#1C1917] transition-colors">
+                            <span>Découvrir</span>
+                            <ArrowRight size={14} aria-hidden="true" />
+                          </span>
+                        </div>
+                      </Link>
+                    </article>
+                  )
+                })}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-dashed border-[#D6CEC2] bg-[#FAF8F5] py-12 px-6 text-center space-y-3">
+                <p className="text-[1rem] font-semibold text-[#1C1917]">
+                  Découvrez les équipes de service de l'église
+                </p>
+                <Link
+                  href="/ministries"
+                  className="inline-flex items-center justify-center min-h-[44px] px-5 rounded-lg bg-[#C35100] text-white text-[14px] font-semibold hover:bg-[#9A3412] transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] focus-visible:ring-offset-2"
+                >
+                  Voir la page Ministères
+                </Link>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* 6. Vie de l'église : Club 365 & Cellules de maison (warm neutral #F8F6F2) */}
+        <section className="py-14 sm:py-20">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+            <div className="space-y-1.5 pb-5 border-b border-[#E3DDD3]">
+              <p className="text-[13px] font-semibold uppercase tracking-[0.14em] text-[#9A3412]">
+                Grandir ensemble
+              </p>
+              <h2 className="text-[1.5rem] sm:text-[1.875rem] font-bold text-[#1C1917] leading-[1.2] tracking-[-0.015em]">
+                Vie de la communauté
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
+              {/* Club 365 */}
+              <article className="flex flex-col h-full rounded-xl border border-[#E6E0D6] bg-white overflow-hidden">
+                <div className="aspect-[16/10] w-full overflow-hidden bg-[#EAE4DA] shrink-0">
+                  <img
+                    src="/club.webp"
+                    alt="Club 365 — lecture intégrale de la Bible en un an"
+                    width={800}
+                    height={500}
+                    loading="lazy"
+                    decoding="async"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+
+                <div className="flex flex-col flex-1 p-6 sm:p-8 space-y-5">
+                  <div className="space-y-2">
+                    <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#9A3412]">
+                      <BookOpen size={15} aria-hidden="true" />
+                      <span>Lecture biblique annuelle</span>
+                    </span>
+                    <h3 className="text-[1.375rem] font-bold text-[#1C1917]">Club 365</h3>
+                    <p className="text-[15px] text-[#44403C] leading-[1.6]">
+                      Un parcours structuré pour lire les 66 livres de la Bible en une année, jour
+                      après jour, seul ou en groupe.
+                    </p>
+                  </div>
+
+                  <dl className="grid grid-cols-3 gap-3 pt-1">
+                    {CLUB_365_STATS.map((s) => (
                       <div
-                        ref={newsletterRecaptchaRef}
-                        id="newsletter-recaptcha-widget"
-                        /* Le widget Google fait ~300px de large ; on le laisse s'adapter naturellement */
-                        className="overflow-hidden rounded-xl"
+                        key={s.label}
+                        className="flex flex-col-reverse rounded-lg border border-[#ECE7DF] bg-[#FAF8F5] px-3 py-2.5 text-center"
+                      >
+                        <dt className="text-[12px] font-medium text-[#57534E]">{s.label}</dt>
+                        <dd className="text-[1.125rem] font-bold text-[#1C1917] tabular-nums">
+                          {s.value}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+
+                  <div className="mt-auto pt-2">
+                    <Link
+                      href="/contact"
+                      className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-lg bg-[#C35100] text-white text-[14px] font-semibold hover:bg-[#9A3412] transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] focus-visible:ring-offset-2"
+                    >
+                      <span>Rejoindre le Club 365</span>
+                      <ArrowRight size={15} aria-hidden="true" />
+                    </Link>
+                  </div>
+                </div>
+              </article>
+
+              {/* Cellules de maison */}
+              <article className="flex flex-col h-full rounded-xl border border-[#E6E0D6] bg-white overflow-hidden">
+                <div className="aspect-[16/10] w-full overflow-hidden bg-[#EAE4DA] shrink-0">
+                  <img
+                    src="/hospitalite-mdt.webp"
+                    alt="Cellules de maison de Phila Maison de Témoignages"
+                    width={800}
+                    height={500}
+                    loading="lazy"
+                    decoding="async"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+
+                <div className="flex flex-col flex-1 p-6 sm:p-8 space-y-5">
+                  <div className="space-y-2">
+                    <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#9A3412]">
+                      <Users size={15} aria-hidden="true" />
+                      <span>Communion fraternelle</span>
+                    </span>
+                    <h3 className="text-[1.375rem] font-bold text-[#1C1917]">
+                      Nos cellules de maison
+                    </h3>
+                    <p className="text-[15px] text-[#44403C] leading-[1.6]">
+                      Des rencontres en semaine dans les quartiers de Kinshasa pour partager la
+                      Parole, prier ensemble et bâtir des relations fraternelles durables.
+                    </p>
+                  </div>
+
+                  <div className="mt-auto pt-2">
+                    <Link
+                      href="/cellules"
+                      className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-lg border border-[#D6CEC2] bg-white text-[#1C1917] text-[14px] font-semibold hover:border-[#C35100] hover:text-[#9A3412] transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100]"
+                    >
+                      <span>Trouver une cellule</span>
+                      <ArrowRight size={15} aria-hidden="true" />
+                    </Link>
+                  </div>
+                </div>
+              </article>
+            </div>
+          </div>
+        </section>
+
+        {/* 7. Aperçu Galerie (white block — rendered only when albums exist) */}
+        {latestAlbums.length > 0 && (
+          <section className="py-14 sm:py-20 bg-white border-t border-[#E6E0D6]">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[#ECE7DF]">
+                <div className="space-y-1.5">
+                  <p className="text-[13px] font-semibold uppercase tracking-[0.14em] text-[#9A3412]">
+                    En images
+                  </p>
+                  <h2 className="text-[1.5rem] sm:text-[1.875rem] font-bold text-[#1C1917] leading-[1.2] tracking-[-0.015em]">
+                    Galerie photo
+                  </h2>
+                </div>
+
+                <Link
+                  href="/gallery"
+                  className="inline-flex items-center gap-2 min-h-[44px] self-start sm:self-auto text-[14px] font-semibold text-[#9A3412] hover:text-[#1C1917] transition-colors whitespace-nowrap touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] rounded-md"
+                >
+                  <span>Toute la galerie</span>
+                  <ArrowRight size={15} aria-hidden="true" />
+                </Link>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 items-stretch">
+                {latestAlbums.map((album) => {
+                  const safeCover = sanitizeMediaUrl(album.coverImg)
+                  const formattedTitle = formatTitle(album.title)
+
+                  return (
+                    <article key={album.id} className="h-full">
+                      <Link
+                        href={`/gallery/${encodeURIComponent(album.slug)}`}
+                        className="group flex flex-col h-full rounded-xl border border-[#E6E0D6] bg-white overflow-hidden hover:border-[#C35100]/55 transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100]"
+                      >
+                        <div className="aspect-[4/3] w-full overflow-hidden bg-[#EAE4DA] shrink-0">
+                          {safeCover ? (
+                            <img
+                              src={getOptimizedCloudinaryUrl(safeCover, {
+                                width: 640,
+                                height: 480,
+                                crop: 'fill',
+                              })}
+                              alt={formattedTitle}
+                              width={640}
+                              height={480}
+                              loading="lazy"
+                              decoding="async"
+                              onError={handleThumbnailError}
+                              className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03] motion-reduce:transition-none motion-reduce:transform-none"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center text-[#8C8278]">
+                              <Images size={28} strokeWidth={1.5} aria-hidden="true" />
+                            </div>
+                          )}
+                        </div>
+                        <div className="p-5 flex items-center justify-between gap-3">
+                          <h3 className="text-[1rem] font-bold text-[#1C1917] group-hover:text-[#9A3412] transition-colors truncate">
+                            {formattedTitle}
+                          </h3>
+                          <span className="text-[13px] text-[#57534E] tabular-nums shrink-0">
+                            {album.imgNber} photo{album.imgNber !== 1 ? 's' : ''}
+                          </span>
+                        </div>
+                      </Link>
+                    </article>
+                  )
+                })}
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* 8. Newsletter (warm neutral #F8F6F2, clean editorial card) */}
+        <section
+          ref={newsletterSectionRef}
+          className="py-14 sm:py-20 border-t border-[#E6E0D6] bg-[#F8F6F2]"
+        >
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="rounded-xl border border-[#E6E0D6] bg-white p-4 sm:p-10 lg:p-12 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+              <div className="lg:col-span-6 space-y-3">
+                <span className="inline-flex items-center gap-2 text-[13px] font-semibold uppercase tracking-[0.14em] text-[#9A3412]">
+                  <Mail size={15} aria-hidden="true" />
+                  <span>Lettre d'information</span>
+                </span>
+                <h2 className="text-[1.5rem] sm:text-[1.875rem] font-bold text-[#1C1917] leading-[1.2] tracking-[-0.015em]">
+                  Restez informé de la vie de l'église
+                </h2>
+                <p className="text-[1rem] text-[#57534E] leading-[1.6] max-w-[46ch]">
+                  Recevez nos annonces, les dates des prochains séminaires et nos mots
+                  d'encouragement par e-mail.
+                </p>
+              </div>
+
+              <div className="lg:col-span-6 w-full max-w-md lg:ml-auto">
+                {newsletterSent ? (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="rounded-xl border border-[#EED2BE] bg-[#FDF3EC] p-6 space-y-2"
+                  >
+                    <p className="text-[1rem] font-bold text-[#1C1917]">Inscription enregistrée</p>
+                    <p className="text-[14px] text-[#44403C] leading-[1.55]">
+                      Vérifiez votre boîte de réception pour confirmer votre abonnement à notre
+                      newsletter.
+                    </p>
+                  </div>
+                ) : (
+                  <form className="space-y-4" onSubmit={handleNewsletterSubmit}>
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="newsletter-email"
+                        className="block text-[14px] font-semibold text-[#1C1917]"
+                      >
+                        Adresse e-mail
+                      </label>
+                      <input
+                        id="newsletter-email"
+                        name="email"
+                        type="email"
+                        autoComplete="email"
+                        spellCheck={false}
+                        value={newsletterEmail}
+                        onChange={(e) => setNewsletterEmail(e.target.value)}
+                        onFocus={() => setLoadRecaptcha(true)}
+                        placeholder="prenom.nom@exemple.com…"
+                        required
+                        className="w-full min-h-[44px] px-4 py-2.5 rounded-lg border border-[#D6CEC2] bg-[#FAF8F5] text-[15px] text-[#1C1917] placeholder:text-[#57534E] focus:bg-white focus:border-[#C35100] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100]/30 transition-colors"
                       />
                     </div>
-                  )}
 
-                  {/* Hint quand le reCAPTCHA n'est pas encore coché */}
-                  {recaptchaSiteKey && !newsletterToken && (
-                    <p className="text-xs text-white/60">
-                      Veuillez cocher la case ci-dessus avant de vous inscrire.
-                    </p>
-                  )}
-
-                  <button
-                    type="submit"
-                    disabled={(!!recaptchaSiteKey && !newsletterToken) || newsletterLoading}
-                    className="w-full px-6 py-4 rounded-xl bg-slate-900 text-white font-bold hover:bg-slate-800 transition-colors shadow-lg disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-                  >
-                    {newsletterLoading ? (
-                      <>
-                        <svg
-                          className="animate-spin h-5 w-5 text-white"
-                          xmlns="http://www.w3.org/2000/svg"
-                          fill="none"
-                          viewBox="0 0 24 24"
-                        >
-                          <circle
-                            className="opacity-25"
-                            cx="12"
-                            cy="12"
-                            r="10"
-                            stroke="currentColor"
-                            strokeWidth="4"
+                    {recaptchaSiteKey && (
+                      <div className="space-y-1.5">
+                        <div className="overflow-x-auto">
+                          <div
+                            ref={newsletterRecaptchaRef}
+                            id="newsletter-recaptcha-widget"
+                            className="inline-block max-[360px]:scale-[0.94] origin-left"
                           />
-                          <path
-                            className="opacity-75"
-                            fill="currentColor"
-                            d="M4 12a8 8 0 018-8v8z"
-                          />
-                        </svg>
-                        Envoi en cours…
-                      </>
-                    ) : (
-                      "S'inscrire"
+                        </div>
+                        {!newsletterToken && (
+                          <p className="text-[13px] text-[#57534E]">
+                            Cochez la case ci-dessus avant de valider votre inscription.
+                          </p>
+                        )}
+                      </div>
                     )}
-                  </button>
 
-                  {/* Message d'erreur */}
-                  {newsletterError && (
-                    <p className="text-xs text-red-300 text-center">{newsletterError}</p>
-                  )}
+                    <button
+                      type="submit"
+                      disabled={
+                        (Boolean(recaptchaSiteKey) && !newsletterToken) || newsletterLoading
+                      }
+                      className="w-full min-h-[44px] px-5 rounded-lg bg-[#C35100] text-white text-[14px] font-semibold hover:bg-[#9A3412] disabled:opacity-50 disabled:cursor-not-allowed transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] focus-visible:ring-offset-2"
+                    >
+                      {newsletterLoading ? 'Inscription en cours…' : "S'inscrire à la newsletter"}
+                    </button>
 
-                  <p className="text-xs text-white/60 text-center">
-                    Nous respectons votre vie privée. Vous pouvez vous désabonner à tout moment.
-                  </p>
-                </form>
-              )}
+                    {newsletterError && (
+                      <p role="alert" className="text-[13px] font-medium text-[#9A3412]">
+                        {newsletterError}
+                      </p>
+                    )}
+
+                    <p className="text-[13px] text-[#57534E]">
+                      Désinscription possible à tout moment en un clic.
+                    </p>
+                  </form>
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
+      </div>
     </>
   )
 }

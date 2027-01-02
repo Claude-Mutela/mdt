@@ -60,14 +60,6 @@ export default class ContactController {
         payload.subject,
         payload.message
       )
-
-      // 3b. Envoyer un accusé de réception au visiteur
-      await BrevoService.sendContactAcknowledgement(payload.name, payload.email, payload.subject)
-
-      session.flash(
-        'success',
-        'Votre message a bien été envoyé. Nous vous répondrons dans les meilleurs délais.'
-      )
     } catch (error) {
       // Ne jamais exposer l'erreur interne au client
       console.error("[ContactController] Erreur lors de l'envoi du message de contact:", error)
@@ -75,7 +67,23 @@ export default class ContactController {
         'error',
         "Une erreur est survenue lors de l'envoi de votre message. Veuillez réessayer."
       )
+      return response.redirect().back()
     }
+
+    // 3b. Accusé de réception isolé : un échec ici ne doit pas annuler l'envoi principal ni causer un doublon
+    try {
+      await BrevoService.sendContactAcknowledgement(payload.name, payload.email, payload.subject)
+    } catch (ackError) {
+      console.error(
+        "[ContactController] Message transmis à l'église mais échec de l'accusé de réception:",
+        ackError
+      )
+    }
+
+    session.flash(
+      'success',
+      'Votre message a bien été envoyé. Nous vous répondrons dans les meilleurs délais.'
+    )
 
     return response.redirect().back()
   }

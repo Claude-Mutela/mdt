@@ -32,18 +32,16 @@ export function getYoutubeEmbedUrl(
   const id = getYoutubeVideoId(url)
   if (!id) return url
 
-  const origin =
-    typeof window !== 'undefined' && window.location?.origin
-      ? window.location.origin
-      : 'https://philamdt.church'
+  const isCoarseTouch =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches
 
   const params = new URLSearchParams({
-    autoplay: autoplay ? '1' : '0',
+    autoplay: autoplay && !isCoarseTouch ? '1' : '0',
     rel: '0',
     modestbranding: '1',
     playsinline: '1',
-    enablejsapi: '1',
-    origin,
   })
 
   return `https://www.youtube.com/embed/${id}?${params.toString()}`

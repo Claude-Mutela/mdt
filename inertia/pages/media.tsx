@@ -1,13 +1,13 @@
 import React, { useState, useEffect } from 'react'
 import { Link, Head } from '@inertiajs/react'
 import { Play, ExternalLink, ArrowRight, X, Film, Images } from 'lucide-react'
-import { DateTime } from 'luxon'
 import {
   isYoutubeUrl,
   getYoutubeEmbedUrl,
   getVideoPlayUrl,
   getVideoThumbnail,
 } from '~/utils/youtube'
+import { formatFrenchDate } from '~/utils/media'
 
 interface Video {
   id: string
@@ -28,21 +28,6 @@ interface GalleryImage {
 }
 
 const YOUTUBE_CHANNEL_URL = 'https://www.youtube.com/@phila_maison_de_temoignages'
-
-/** Parse backend dates (ex: "06 Dec 2026" from Luxon default locale or ISO) into French (ex: "6 déc. 2026") */
-function formatFrenchDate(raw: string | null | undefined): string {
-  if (!raw) return ''
-  const trimmed = raw.trim()
-  if (!trimmed) return ''
-
-  let dt = DateTime.fromFormat(trimmed, 'dd LLL yyyy', { locale: 'en' })
-  if (!dt.isValid) dt = DateTime.fromFormat(trimmed, 'd LLL yyyy', { locale: 'en' })
-  if (!dt.isValid) dt = DateTime.fromFormat(trimmed, 'dd LLL yyyy', { locale: 'fr' })
-  if (!dt.isValid) dt = DateTime.fromISO(trimmed)
-  if (!dt.isValid) return trimmed
-
-  return dt.setLocale('fr').toFormat('d LLL yyyy')
-}
 
 /** Format HH:MM:SS duration into compact M:SS / MM:SS / H:MM:SS */
 function formatDuration(raw: string | null | undefined): string {
@@ -352,44 +337,66 @@ const Media: React.FC<{ videos?: Video[]; galleryImages?: GalleryImage[] }> = ({
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="relative w-full max-w-4xl bg-black rounded-xl overflow-hidden aspect-video cursor-default border border-white/15"
+              className="relative w-full max-w-4xl bg-[#1C1917] rounded-xl overflow-hidden cursor-default border border-white/15"
             >
+              <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-white/10 bg-[#1C1917]">
+                <span className="text-[14px] font-semibold text-white">Lecture vidéo</span>
+                <div className="flex items-center gap-2 shrink-0">
+                  {isYoutubeUrl(activeVideo) && (
+                    <a
+                      href={activeVideo}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label="Ouvrir sur YouTube (ouvre un nouvel onglet)"
+                      className="inline-flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px] px-3.5 rounded-lg bg-white/5 hover:bg-[#C35100] text-white text-[13px] font-semibold border border-white/20 hover:border-[#C35100] transition-colors whitespace-nowrap touch-manipulation"
+                    >
+                      <span className="hidden sm:inline">Ouvrir sur YouTube</span>
+                      <ExternalLink size={15} aria-hidden="true" />
+                    </a>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveVideo(null)}
+                    className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] rounded-lg bg-white/5 hover:bg-[#C35100] text-white border border-white/20 hover:border-[#C35100] transition-colors touch-manipulation"
+                    aria-label="Fermer la vidéo"
+                  >
+                    <X size={20} strokeWidth={2} aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="aspect-video w-full bg-black">
+                {isYoutubeUrl(activeVideo) ? (
+                  <iframe
+                    className="w-full h-full"
+                    src={getYoutubeEmbedUrl(activeVideo, true)}
+                    title="Lecture vidéo"
+                    referrerPolicy="strict-origin-when-cross-origin"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                    allowFullScreen
+                  />
+                ) : (
+                  <video controls autoPlay className="w-full h-full object-contain">
+                    <source src={activeVideo} />
+                    Votre navigateur ne supporte pas la lecture de cette vidéo.
+                  </video>
+                )}
+              </div>
+
               {isYoutubeUrl(activeVideo) && (
-                <a
-                  href={activeVideo}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="absolute top-3 left-3 z-50 inline-flex items-center gap-2 min-h-[44px] px-4 rounded-lg bg-black/80 hover:bg-[#C35100] text-white text-[13px] font-semibold border border-white/20 transition-colors"
-                >
-                  <span>Ouvrir sur YouTube</span>
-                  <ExternalLink size={14} />
-                </a>
-              )}
-
-              <button
-                type="button"
-                onClick={() => setActiveVideo(null)}
-                className="absolute top-3 right-3 z-50 inline-flex items-center justify-center min-h-[44px] min-w-[44px] rounded-lg bg-black/80 hover:bg-[#C35100] text-white border border-white/20 transition-colors"
-                aria-label="Fermer la vidéo"
-              >
-                <X size={20} strokeWidth={2} />
-              </button>
-
-              {isYoutubeUrl(activeVideo) ? (
-                <iframe
-                  className="w-full h-full"
-                  src={getYoutubeEmbedUrl(activeVideo, true)}
-                  title="Lecture vidéo"
-                  frameBorder="0"
-                  referrerPolicy="strict-origin-when-cross-origin"
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                  allowFullScreen
-                />
-              ) : (
-                <video controls autoPlay className="w-full h-full object-cover">
-                  <source src={activeVideo} />
-                  Votre navigateur ne supporte pas la lecture de cette vidéo.
-                </video>
+                <div className="px-4 py-2.5 border-t border-white/10 bg-[#1C1917] flex flex-wrap items-center justify-between gap-2 text-[13px] text-[#D6CEC2]">
+                  <span>Un souci de lecture sur mobile ?</span>
+                  <a
+                    href={activeVideo}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 font-semibold text-[#FDBA74] hover:text-white underline underline-offset-4 touch-manipulation"
+                  >
+                    <span>Ouvrir dans l'app YouTube</span>
+                    <ExternalLink size={13} aria-hidden="true" />
+                  </a>
+                </div>
               )}
             </div>
           </div>

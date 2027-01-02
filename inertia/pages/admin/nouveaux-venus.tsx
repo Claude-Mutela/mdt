@@ -1,20 +1,24 @@
 import { Head, router, useForm } from '@inertiajs/react'
-import { useState, useEffect, useRef, useMemo } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import AdminLayout from '../../layouts/admin'
+import AdminModal from '../../components/AdminModal'
 import Pagination from '../../components/Pagination'
+import { formatFrenchDate } from '~/utils/media'
 import {
-  Plus,
-  Pencil,
-  Trash2,
-  X,
-  Search,
-  Printer,
-  UserPlus,
+  AlertCircle,
   Check,
-  User,
   HeartPulse,
-  Sparkles,
+  Loader2,
   MapPin,
+  Pencil,
+  Plus,
+  Printer,
+  Search,
+  Sparkles,
+  Trash2,
+  User,
+  UserPlus,
+  X,
 } from 'lucide-react'
 
 interface Newcomer {
@@ -44,6 +48,7 @@ interface Props {
   newcomers: {
     data: Newcomer[]
     meta: any
+    links?: any[]
   }
   availableYears: number[]
   filters: {
@@ -70,44 +75,68 @@ const MONTHS = [
 
 const HEARD_ABOUT_OPTIONS = [
   { value: 'invitation', label: 'Invitation par un proche' },
-  { value: 'evangelisation', label: 'Action d’évangélisation' },
+  { value: 'evangelisation', label: "Action d'évangélisation" },
   { value: 'reseaux_sociaux', label: 'Réseaux sociaux' },
   { value: 'famille_philadelphie', label: 'Famille Philadelphie' },
   { value: 'autre', label: 'Autre' },
 ]
 
-export default function AdminNewcomers({ newcomers, availableYears, filters }: Props) {
-  const [search, setSearch] = useState(filters.search || '')
-  const [month, setMonth] = useState(filters.month || '')
-  const [year, setYear] = useState(filters.year || '')
+function getTodayLocalIso(): string {
+  const now = new Date()
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const d = String(now.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function parseIsoYearMonth(raw?: string | null): { year: number; month: number } | null {
+  if (!raw) return null
+  const match = raw.trim().match(/^(\d{4})-(\d{2})/)
+  if (!match) return null
+  return { year: Number(match[1]), month: Number(match[2]) }
+}
+
+function getFieldClass(hasError?: string): string {
+  return `w-full min-h-[44px] rounded-lg border px-3.5 py-2 text-[14px] text-[#F4F4F5] placeholder:text-[#8B93A7] bg-[#0F1115] transition-colors focus-visible:outline-none focus-visible:ring-2 ${
+    hasError
+      ? 'border-[#F87171] focus-visible:ring-[#F87171]/40'
+      : 'border-[#2E3442] focus:border-[#E06514] focus-visible:ring-[#E06514]/40'
+  }`
+}
+
+export default function AdminNewcomers({ newcomers, availableYears = [], filters }: Props) {
+  const uid = useId()
+  const formId = `${uid}-newcomer-form`
+
+  const [search, setSearch] = useState(filters?.search || '')
+  const [month, setMonth] = useState(filters?.month || '')
+  const [year, setYear] = useState(filters?.year || '')
   const isMounted = useRef(false)
 
-  // États pour la modale d'impression
   const [printModalOpen, setPrintModalOpen] = useState(false)
   const [printPeriodType, setPrintPeriodType] = useState<'all' | 'year' | 'month-year'>('all')
   const currentYear = new Date().getFullYear()
   const [printYear, setPrintYear] = useState<number>(availableYears[0] ?? currentYear)
-  const [printMonth, setPrintMonth] = useState<number | string>('') // '' = tous les mois
+  const [printMonth, setPrintMonth] = useState<number | string>('')
 
-  // Mois disponibles pour l'année d'impression sélectionnée
+  const newcomersList = newcomers?.data || []
+  const totalCount = newcomers?.meta?.total ?? newcomersList.length
+
   const printAvailableMonths = useMemo(() => {
-    const months = new Set(
-      newcomers.data
-        .filter((n) => {
-          const dateY = new Date(n.date).getFullYear()
-          return dateY === printYear
-        })
-        .map((n) => new Date(n.date).getMonth() + 1)
-    )
+    const months = new Set<number>()
+    for (const n of newcomersList) {
+      const parsed = parseIsoYearMonth(n.date)
+      if (parsed && parsed.year === printYear && parsed.month >= 1 && parsed.month <= 12) {
+        months.add(parsed.month)
+      }
+    }
     return Array.from(months).sort((a, b) => a - b)
-  }, [newcomers.data, printYear])
+  }, [newcomersList, printYear])
 
-  // Vider le mois quand l'année change
   useEffect(() => {
     setPrintMonth('')
   }, [printYear])
 
-  // Auto-filtering with debounce
   useEffect(() => {
     if (!isMounted.current) {
       isMounted.current = true
@@ -128,13 +157,12 @@ export default function AdminNewcomers({ newcomers, availableYears, filters }: P
     return () => clearTimeout(timeoutId)
   }, [search, month, year])
 
-  // Modals State
   const [modal, setModal] = useState<'add' | 'edit' | 'delete' | null>(null)
   const [selectedNewcomer, setSelectedNewcomer] = useState<Newcomer | null>(null)
+  const [isDeleting, setIsDeleting] = useState(false)
 
-  // Form setup
   const form = useForm({
-    date: new Date().toISOString().split('T')[0],
+    date: getTodayLocalIso(),
     lastname: '',
     firstname: '',
     gender: 'M' as 'M' | 'F',
@@ -160,11 +188,17 @@ export default function AdminNewcomers({ newcomers, availableYears, filters }: P
     setYear('')
   }
 
+  function closeModal() {
+    setModal(null)
+    setSelectedNewcomer(null)
+    form.clearErrors()
+  }
+
   function openAdd() {
     form.reset()
     form.clearErrors()
     form.setData({
-      date: new Date().toISOString().split('T')[0],
+      date: getTodayLocalIso(),
       lastname: '',
       firstname: '',
       gender: 'M',
@@ -191,7 +225,7 @@ export default function AdminNewcomers({ newcomers, availableYears, filters }: P
     form.reset()
     form.clearErrors()
     form.setData({
-      date: nv.date ? nv.date.split('T')[0] : new Date().toISOString().split('T')[0],
+      date: nv.date ? nv.date.split('T')[0] : getTodayLocalIso(),
       lastname: nv.lastname,
       firstname: nv.firstname,
       gender: nv.gender,
@@ -202,12 +236,12 @@ export default function AdminNewcomers({ newcomers, availableYears, filters }: P
       city: nv.city || 'Kinshasa',
       address: nv.address || '',
       heardAbout: nv.heardAbout,
-      comeBack: !!nv.comeBack,
-      baptized: !!nv.baptized,
-      spiritualFollowup: !!nv.spiritualFollowup,
-      receiveJesus: !!nv.receiveJesus,
-      joinCell: !!nv.joinCell,
-      serve: !!nv.serve,
+      comeBack: Boolean(nv.comeBack),
+      baptized: Boolean(nv.baptized),
+      spiritualFollowup: Boolean(nv.spiritualFollowup),
+      receiveJesus: Boolean(nv.receiveJesus),
+      joinCell: Boolean(nv.joinCell),
+      serve: Boolean(nv.serve),
       suggestions: nv.suggestions || '',
     })
     setSelectedNewcomer(nv)
@@ -221,27 +255,25 @@ export default function AdminNewcomers({ newcomers, availableYears, filters }: P
 
   function submit(e: React.FormEvent) {
     e.preventDefault()
+    if (form.processing) return
     if (modal === 'add') {
       form.post('/admin/newcomers', {
-        onSuccess: () => setModal(null),
+        onSuccess: () => closeModal(),
       })
     } else if (modal === 'edit' && selectedNewcomer) {
       form.put(`/admin/newcomers/${selectedNewcomer.id}`, {
-        onSuccess: () => setModal(null),
+        onSuccess: () => closeModal(),
       })
     }
   }
 
   function handleDelete() {
-    if (selectedNewcomer) {
-      router.delete(`/admin/newcomers/${selectedNewcomer.id}`, {
-        onSuccess: () => setModal(null),
-      })
-    }
-  }
-
-  const handlePrint = () => {
-    setPrintModalOpen(true)
+    if (!selectedNewcomer || isDeleting) return
+    setIsDeleting(true)
+    router.delete(`/admin/newcomers/${selectedNewcomer.id}`, {
+      onSuccess: () => closeModal(),
+      onFinish: () => setIsDeleting(false),
+    })
   }
 
   const launchPrint = () => {
@@ -249,9 +281,7 @@ export default function AdminNewcomers({ newcomers, availableYears, filters }: P
     let url = '/admin/nouveaux-venus/print'
     const params = new URLSearchParams()
 
-    // Garde la recherche en cours si présente
     if (search) params.append('search', search)
-
     if (printPeriodType === 'year') {
       params.append('year', String(printYear))
     } else if (printPeriodType === 'month-year') {
@@ -265,745 +295,946 @@ export default function AdminNewcomers({ newcomers, availableYears, filters }: P
     if (queryStr) {
       url += `?${queryStr}`
     }
-    window.open(url, '_blank')
+    window.open(url, '_blank', 'noopener,noreferrer')
   }
 
   const getHeardAboutLabel = (value: string) => {
-    return HEARD_ABOUT_OPTIONS.find((opt) => opt.value === value)?.label || value
+    return HEARD_ABOUT_OPTIONS.find((opt) => opt.value === value)?.label || value || '—'
   }
 
   return (
     <>
-      <Head title="Nouveaux Venus — Administration Phila MDT" />
+      <Head title="Nouveaux venus — Admin Phila MDT" />
 
-      <AdminLayout title="Gestion des Nouveaux Venus">
-        {/* En-tête de page & Filtres */}
-        <div className="flex flex-col xl:flex-row xl:items-center justify-end gap-4 mb-6">
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Barre de recherche */}
-            <div className="relative min-w-[240px] flex-1 sm:flex-initial">
-              <Search
-                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500"
-                size={15}
-              />
-              <input
-                type="text"
-                placeholder="Rechercher un nouveau..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="w-full pl-10 pr-4 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-primary transition-colors"
-              />
-            </div>
-
-            {/* Filtre par Mois */}
-            <select
-              value={month}
-              onChange={(e) => setMonth(e.target.value)}
-              className="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white font-semibold focus:outline-none focus:border-primary cursor-pointer"
-            >
-              <option value="">Tous les mois</option>
-              {MONTHS.map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-
-            {/* Filtre par Année */}
-            <select
-              value={year}
-              onChange={(e) => setYear(e.target.value)}
-              className="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white font-semibold focus:outline-none focus:border-primary cursor-pointer"
-            >
-              <option value="">Toutes les années</option>
-              {availableYears.map((yr) => (
-                <option key={yr} value={yr}>
-                  {yr}
-                </option>
-              ))}
-            </select>
-
-            {/* Réinitialiser */}
-            {(search || month || year) && (
-              <button
-                onClick={handleReset}
-                className="p-2 text-slate-400 hover:text-white bg-slate-900 border border-slate-800 rounded-xl text-xs font-bold transition-all hover:bg-slate-800"
-                title="Vider les filtres"
-              >
-                Vider
-              </button>
-            )}
-
-            {/* Bouton Imprimer */}
-            <button
-              onClick={handlePrint}
-              className="flex items-center gap-1.5 px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-bold transition-colors border border-slate-700 shadow-lg cursor-pointer"
-            >
-              <Printer size={13} />
-              Imprimer
-            </button>
-
-            {/* Ajouter un Nouveau Venu */}
-            <button
-              onClick={openAdd}
-              className="flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary/95 text-white rounded-xl text-xs font-bold transition-colors shadow-md shadow-primary/10 cursor-pointer"
-            >
-              <Plus size={14} />
-              Ajouter un nouveau venu
-            </button>
-          </div>
-        </div>
-
-        {/* Tableau */}
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
-              <thead>
-                <tr className="bg-slate-900/50 border-b border-slate-850 text-[10px] uppercase tracking-wider text-slate-500 font-bold">
-                  <th className="px-6 py-4">Date d'arrivée</th>
-                  <th className="px-6 py-4">Nom Complet</th>
-                  <th className="px-6 py-4">Genre</th>
-                  <th className="px-6 py-4">Contact</th>
-                  <th className="px-6 py-4">Profession / État civil</th>
-                  <th className="px-6 py-4">Comment connu</th>
-                  <th className="px-6 py-4">Décisions & Intégration</th>
-                  <th className="px-6 py-4 text-center">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/40">
-                {newcomers.data.length === 0 ? (
-                  <tr>
-                    <td colSpan={8} className="px-6 py-12 text-center text-slate-500 italic">
-                      Aucun nouveau venu trouvé pour les critères de recherche.
-                    </td>
-                  </tr>
-                ) : (
-                  newcomers.data.map((nv) => (
-                    <tr key={nv.id} className="hover:bg-slate-800/10 transition-colors group">
-                      <td className="px-6 py-4 text-slate-400 font-medium whitespace-nowrap">
-                        {new Date(nv.date).toLocaleDateString('fr-FR', {
-                          day: 'numeric',
-                          month: 'short',
-                          year: 'numeric',
-                        })}
-                      </td>
-                      <td className="px-6 py-4 font-bold text-white whitespace-nowrap">
-                        {nv.lastname} {nv.firstname}
-                      </td>
-                      <td className="px-6 py-4">
-                        <span
-                          className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                            nv.gender === 'M'
-                              ? 'bg-blue-500/10 text-blue-400'
-                              : 'bg-pink-500/10 text-pink-400'
-                          }`}
-                        >
-                          {nv.gender === 'M' ? 'Homme' : 'Femme'}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <div className="font-medium text-slate-300">{nv.phone || '—'}</div>
-                        <div className="text-slate-500 text-[10px]">{nv.email || ''}</div>
-                      </td>
-                      <td className="px-6 py-4">
-                        <div className="text-slate-300 capitalize">{nv.profession || '—'}</div>
-                        <div className="text-slate-500 text-[10px] capitalize">
-                          {nv.maritalStatus || '—'}
-                        </div>
-                      </td>
-                      <td
-                        className="px-6 py-4 text-slate-400 font-medium max-w-[150px] truncate"
-                        title={getHeardAboutLabel(nv.heardAbout)}
-                      >
-                        {getHeardAboutLabel(nv.heardAbout)}
-                      </td>
-                      <td className="px-6 py-4">
-                        <div className="flex flex-wrap gap-1">
-                          {nv.baptized && (
-                            <span className="px-1.5 py-0.5 text-[9px] font-bold rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                              Baptisé
-                            </span>
-                          )}
-                          {nv.spiritualFollowup && (
-                            <span className="px-1.5 py-0.5 text-[9px] font-bold rounded bg-blue-500/10 text-blue-400 border border-blue-500/20">
-                              Suivi Sp.
-                            </span>
-                          )}
-                          {nv.receiveJesus && (
-                            <span className="px-1.5 py-0.5 text-[9px] font-bold rounded bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                              Reçu Jésus
-                            </span>
-                          )}
-                          {nv.joinCell && (
-                            <span className="px-1.5 py-0.5 text-[9px] font-bold rounded bg-purple-500/10 text-purple-400 border border-purple-500/20">
-                              Cellule
-                            </span>
-                          )}
-                          {nv.serve && (
-                            <span className="px-1.5 py-0.5 text-[9px] font-bold rounded bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
-                              Servir
-                            </span>
-                          )}
-                          {nv.comeBack && (
-                            <span className="px-1.5 py-0.5 text-[9px] font-bold rounded bg-pink-500/10 text-pink-400 border border-pink-500/20">
-                              Revient
-                            </span>
-                          )}
-                          {!nv.baptized &&
-                            !nv.spiritualFollowup &&
-                            !nv.receiveJesus &&
-                            !nv.joinCell &&
-                            !nv.serve &&
-                            !nv.comeBack && (
-                              <span className="text-slate-600 italic text-[10px]">
-                                Aucune décision
-                              </span>
-                            )}
-                        </div>
-                      </td>
-                      <td className="px-6 py-4 text-center">
-                        <div className="flex items-center justify-center gap-1.5">
-                          <button
-                            onClick={() => openEdit(nv)}
-                            className="p-1.5 rounded-lg text-slate-500 hover:text-white hover:bg-slate-800 transition-all cursor-pointer"
-                            title="Modifier"
-                          >
-                            <Pencil size={13} />
-                          </button>
-                          <button
-                            onClick={() => openDelete(nv)}
-                            className="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-all cursor-pointer"
-                            title="Supprimer"
-                          >
-                            <Trash2 size={13} />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          <Pagination meta={newcomers.meta} />
-        </div>
-
-        {/* MODALE : AJOUT OU EDITION */}
-        {(modal === 'add' || modal === 'edit') && (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-4"
-            style={{ background: 'rgba(0,0,0,0.8)', backdropFilter: 'blur(8px)' }}
-          >
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden max-h-[90vh] flex flex-col animate-fade-in">
-              {/* En-tête Modale */}
-              <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-900/50">
-                <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-primary/10 flex items-center justify-center text-primary">
-                    <UserPlus size={18} />
-                  </div>
-                  <div>
-                    <h3 className="text-white font-bold text-sm">
-                      {modal === 'add'
-                        ? 'Ajouter un nouveau venu'
-                        : 'Modifier la fiche de nouveau venu'}
-                    </h3>
-                    <p className="text-slate-400 text-[10px]">
-                      Renseignez les informations de la personne
-                    </p>
-                  </div>
-                </div>
-                <button
-                  onClick={() => setModal(null)}
-                  className="text-slate-500 hover:text-white p-1.5 rounded-lg hover:bg-slate-800 transition-colors"
-                >
-                  <X size={16} />
-                </button>
+      <AdminLayout title="Gestion des nouveaux venus">
+        <div className="space-y-6 [color-scheme:dark]">
+          {/* ── Barre d'outils & filtres ── */}
+          <div className="rounded-xl border border-[#262B36] bg-[#161920] p-3.5 sm:p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5 flex-1">
+              <div className="relative flex-1 min-w-[220px]">
+                <Search
+                  size={15}
+                  aria-hidden="true"
+                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#8B93A7] pointer-events-none"
+                />
+                <input
+                  type="search"
+                  name="newcomer-search"
+                  autoComplete="off"
+                  aria-label="Rechercher un nouveau venu"
+                  placeholder="Rechercher par nom, téléphone ou e-mail…"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="w-full min-h-[44px] pl-10 pr-3.5 py-2 rounded-lg border border-[#2E3442] bg-[#0F1115] text-[14px] text-[#F4F4F5] placeholder:text-[#8B93A7] transition-colors focus:border-[#E06514] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]/40"
+                />
               </div>
 
-              {/* Formulaire */}
-              <form onSubmit={submit} className="flex-1 overflow-y-auto p-6 space-y-6">
-                {/* SECTION 1 : Infos personnelles */}
-                <div className="space-y-4">
-                  <h4 className="text-xs font-bold text-primary flex items-center gap-2 border-b border-slate-800 pb-1.5">
-                    <User size={13} />
-                    Informations Personnelles
-                  </h4>
+              <select
+                aria-label="Filtrer par mois"
+                value={month}
+                onChange={(e) => setMonth(e.target.value)}
+                className="min-h-[44px] rounded-lg border border-[#2E3442] bg-[#0F1115] px-3.5 py-2 text-[14px] text-[#F4F4F5] cursor-pointer transition-colors focus:border-[#E06514] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]/40"
+              >
+                <option value="" className="bg-[#0F1115] text-[#F4F4F5]">
+                  Tous les mois
+                </option>
+                {MONTHS.map((m) => (
+                  <option key={m.value} value={m.value} className="bg-[#0F1115] text-[#F4F4F5]">
+                    {m.label}
+                  </option>
+                ))}
+              </select>
 
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    <div>
-                      <label className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold">
-                        Date d'arrivée <span className="text-red-500">*</span>
-                      </label>
-                      <input
-                        type="date"
-                        value={form.data.date}
-                        onChange={(e) => form.setData('date', e.target.value)}
-                        onClick={(e) => {
-                          try {
-                            ;(e.target as HTMLInputElement).showPicker?.()
-                          } catch {}
-                        }}
-                        className="w-full mt-1 px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:border-primary cursor-pointer [color-scheme:dark]"
-                      />
-                      {form.errors.date && (
-                        <p className="text-red-400 text-[10px] mt-1">{form.errors.date}</p>
-                      )}
-                    </div>
-                    <div>
-                      <label className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold">
-                        Nom <span className="text-red-500">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        value={form.data.lastname}
-                        onChange={(e) => form.setData('lastname', e.target.value)}
-                        placeholder="Ex: KABANGA"
-                        className="w-full mt-1 px-3 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:border-primary"
-                      />
-                      {form.errors.lastname && (
-                        <p className="text-red-400 text-[10px] mt-1">{form.errors.lastname}</p>
-                      )}
-                    </div>
-                    <div>
-                      <label className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold">
-                        Prénom <span className="text-red-500">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        value={form.data.firstname}
-                        onChange={(e) => form.setData('firstname', e.target.value)}
-                        placeholder="Ex: Jonathan"
-                        className="w-full mt-1 px-3 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:border-primary"
-                      />
-                      {form.errors.firstname && (
-                        <p className="text-red-400 text-[10px] mt-1">{form.errors.firstname}</p>
-                      )}
-                    </div>
-                  </div>
+              <select
+                aria-label="Filtrer par année"
+                value={year}
+                onChange={(e) => setYear(e.target.value)}
+                className="min-h-[44px] rounded-lg border border-[#2E3442] bg-[#0F1115] px-3.5 py-2 text-[14px] text-[#F4F4F5] cursor-pointer transition-colors focus:border-[#E06514] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]/40"
+              >
+                <option value="" className="bg-[#0F1115] text-[#F4F4F5]">
+                  Toutes les années
+                </option>
+                {availableYears.map((yr) => (
+                  <option key={yr} value={yr} className="bg-[#0F1115] text-[#F4F4F5]">
+                    {yr}
+                  </option>
+                ))}
+              </select>
 
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    <div>
-                      <label className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold">
-                        Sexe <span className="text-red-500">*</span>
-                      </label>
-                      <select
-                        value={form.data.gender}
-                        onChange={(e) => form.setData('gender', e.target.value as any)}
-                        className="w-full mt-1 px-3 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:border-primary cursor-pointer font-bold"
-                      >
-                        <option value="M">Homme</option>
-                        <option value="F">Femme</option>
-                      </select>
-                      {form.errors.gender && (
-                        <p className="text-red-400 text-[10px] mt-1">{form.errors.gender}</p>
-                      )}
-                    </div>
-                    <div>
-                      <label className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold">
-                        Profession
-                      </label>
-                      <input
-                        type="text"
-                        value={form.data.profession}
-                        onChange={(e) => form.setData('profession', e.target.value)}
-                        placeholder="Ex: Informaticien, Étudiant..."
-                        className="w-full mt-1 px-3 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:border-primary"
-                      />
-                      {form.errors.profession && (
-                        <p className="text-red-400 text-[10px] mt-1">{form.errors.profession}</p>
-                      )}
-                    </div>
-                    <div>
-                      <label className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold">
-                        État civil
-                      </label>
-                      <select
-                        value={form.data.maritalStatus}
-                        onChange={(e) => form.setData('maritalStatus', e.target.value)}
-                        className="w-full mt-1 px-3 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white font-semibold focus:outline-none focus:border-primary cursor-pointer font-bold"
-                      >
-                        <option value="célibataire">Célibataire</option>
-                        <option value="marié">Marié(e)</option>
-                        <option value="fiancé">Fiancé(e)</option>
-                        <option value="veuf">Veuf/Veuve</option>
-                        <option value="divorcé">Divorcé(e)</option>
-                      </select>
-                      {form.errors.maritalStatus && (
-                        <p className="text-red-400 text-[10px] mt-1">{form.errors.maritalStatus}</p>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {/* SECTION 2 : Coordonnées */}
-                <div className="space-y-4">
-                  <h4 className="text-xs font-bold text-primary flex items-center gap-2 border-b border-slate-800 pb-1.5">
-                    <MapPin size={13} />
-                    Coordonnées & Contact
-                  </h4>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div>
-                      <label className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold">
-                        Téléphone
-                      </label>
-                      <input
-                        type="tel"
-                        value={form.data.phone}
-                        onChange={(e) => form.setData('phone', e.target.value)}
-                        placeholder="Ex: 0812345678"
-                        maxLength={10}
-                        className="w-full mt-1 px-3 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:border-primary"
-                      />
-                      {form.errors.phone && (
-                        <p className="text-red-400 text-[10px] mt-1">{form.errors.phone}</p>
-                      )}
-                    </div>
-                    <div>
-                      <label className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold">
-                        Email
-                      </label>
-                      <input
-                        type="email"
-                        value={form.data.email}
-                        onChange={(e) => form.setData('email', e.target.value)}
-                        placeholder="Ex: contact@domaine.com"
-                        className="w-full mt-1 px-3 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:border-primary"
-                      />
-                      {form.errors.email && (
-                        <p className="text-red-400 text-[10px] mt-1">{form.errors.email}</p>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    <div className="md:col-span-1">
-                      <label className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold">
-                        Ville
-                      </label>
-                      <input
-                        type="text"
-                        value={form.data.city}
-                        onChange={(e) => form.setData('city', e.target.value)}
-                        className="w-full mt-1 px-3 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:border-primary"
-                      />
-                      {form.errors.city && (
-                        <p className="text-red-400 text-[10px] mt-1">{form.errors.city}</p>
-                      )}
-                    </div>
-                    <div className="md:col-span-2">
-                      <label className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold">
-                        Adresse
-                      </label>
-                      <input
-                        type="text"
-                        value={form.data.address}
-                        onChange={(e) => form.setData('address', e.target.value)}
-                        placeholder="N° Avenue, Quartier, Commune..."
-                        className="w-full mt-1 px-3 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:border-primary"
-                      />
-                      {form.errors.address && (
-                        <p className="text-red-400 text-[10px] mt-1">{form.errors.address}</p>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {/* SECTION 3 : Intégration spirituelle */}
-                <div className="space-y-4">
-                  <h4 className="text-xs font-bold text-primary flex items-center gap-2 border-b border-slate-800 pb-1.5">
-                    <HeartPulse size={13} />
-                    Suivi Spirituel & Intégration
-                  </h4>
-
-                  <div>
-                    <label className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold">
-                      Comment avez-vous connu l'église ?
-                    </label>
-                    <select
-                      value={form.data.heardAbout}
-                      onChange={(e) => form.setData('heardAbout', e.target.value)}
-                      className="w-full mt-1 px-3 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white font-semibold focus:outline-none focus:border-primary cursor-pointer font-bold"
-                    >
-                      {HEARD_ABOUT_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                    {form.errors.heardAbout && (
-                      <p className="text-red-400 text-[10px] mt-1">{form.errors.heardAbout}</p>
-                    )}
-                  </div>
-
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 bg-slate-950 p-4 border border-slate-850 rounded-2xl">
-                    <label className="flex items-center gap-3 cursor-pointer select-none py-1">
-                      <input
-                        type="checkbox"
-                        checked={form.data.baptized}
-                        onChange={(e) => form.setData('baptized', e.target.checked)}
-                        className="w-4 h-4 accent-primary rounded bg-slate-850 border-slate-750 focus:ring-0 focus:outline-none cursor-pointer"
-                      />
-                      <span className="text-slate-300 text-xs font-semibold">Baptisé(e)</span>
-                    </label>
-
-                    <label className="flex items-center gap-3 cursor-pointer select-none py-1">
-                      <input
-                        type="checkbox"
-                        checked={form.data.spiritualFollowup}
-                        onChange={(e) => form.setData('spiritualFollowup', e.target.checked)}
-                        className="w-4 h-4 accent-primary rounded bg-slate-850 border-slate-750 focus:ring-0 focus:outline-none cursor-pointer"
-                      />
-                      <span className="text-slate-300 text-xs font-semibold">Suivi spirituel</span>
-                    </label>
-
-                    <label className="flex items-center gap-3 cursor-pointer select-none py-1">
-                      <input
-                        type="checkbox"
-                        checked={form.data.receiveJesus}
-                        onChange={(e) => form.setData('receiveJesus', e.target.checked)}
-                        className="w-4 h-4 accent-primary rounded bg-slate-850 border-slate-750 focus:ring-0 focus:outline-none cursor-pointer"
-                      />
-                      <span className="text-slate-300 text-xs font-semibold">Recevoir Jésus</span>
-                    </label>
-
-                    <label className="flex items-center gap-3 cursor-pointer select-none py-1">
-                      <input
-                        type="checkbox"
-                        checked={form.data.joinCell}
-                        onChange={(e) => form.setData('joinCell', e.target.checked)}
-                        className="w-4 h-4 accent-primary rounded bg-slate-850 border-slate-750 focus:ring-0 focus:outline-none cursor-pointer"
-                      />
-                      <span className="text-slate-300 text-xs font-semibold">
-                        Participer cellule
-                      </span>
-                    </label>
-
-                    <label className="flex items-center gap-3 cursor-pointer select-none py-1">
-                      <input
-                        type="checkbox"
-                        checked={form.data.serve}
-                        onChange={(e) => form.setData('serve', e.target.checked)}
-                        className="w-4 h-4 accent-primary rounded bg-slate-850 border-slate-750 focus:ring-0 focus:outline-none cursor-pointer"
-                      />
-                      <span className="text-slate-300 text-xs font-semibold">
-                        Servir à l'église
-                      </span>
-                    </label>
-
-                    <label className="flex items-center gap-3 cursor-pointer select-none py-1">
-                      <input
-                        type="checkbox"
-                        checked={form.data.comeBack}
-                        onChange={(e) => form.setData('comeBack', e.target.checked)}
-                        className="w-4 h-4 accent-primary rounded bg-slate-850 border-slate-750 focus:ring-0 focus:outline-none cursor-pointer"
-                      />
-                      <span className="text-slate-300 text-xs font-semibold">
-                        Revenir prochainement
-                      </span>
-                    </label>
-                  </div>
-                </div>
-
-                {/* SECTION 4 : Suggestions */}
-                <div className="space-y-4">
-                  <h4 className="text-xs font-bold text-primary flex items-center gap-2 border-b border-slate-800 pb-1.5">
-                    <Sparkles size={13} />
-                    Suggestions & Remarques
-                  </h4>
-
-                  <div>
-                    <label className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold">
-                      Suggestions
-                    </label>
-                    <textarea
-                      value={form.data.suggestions}
-                      onChange={(e) => form.setData('suggestions', e.target.value)}
-                      placeholder="Commentaires, remarques ou besoins spécifiques exprimés..."
-                      rows={3}
-                      className="w-full mt-1 px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:border-primary resize-none"
-                    />
-                    {form.errors.suggestions && (
-                      <p className="text-red-400 text-[10px] mt-1">{form.errors.suggestions}</p>
-                    )}
-                  </div>
-                </div>
-              </form>
-
-              {/* Pied de Page Modale */}
-              <div className="flex justify-end gap-3 px-6 py-4 border-t border-slate-800 bg-slate-900/50">
+              {(search || month || year) && (
                 <button
                   type="button"
-                  onClick={() => setModal(null)}
-                  className="px-5 py-2.5 rounded-xl text-xs bg-slate-800 hover:bg-slate-700 text-white font-bold transition-colors border border-slate-750 cursor-pointer"
+                  onClick={handleReset}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-lg border border-[#2E3442] bg-[#0F1115] text-[13px] font-medium text-[#D4D4D8] hover:text-white hover:border-[#4B5563] cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
                 >
-                  Annuler
+                  <X size={14} aria-hidden="true" />
+                  <span>Réinitialiser</span>
                 </button>
-                <button
-                  onClick={submit}
-                  disabled={form.processing}
-                  className="px-5 py-2.5 rounded-xl text-xs bg-primary hover:bg-primary/90 text-white font-bold transition-colors shadow-md shadow-primary/15 flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-                >
-                  <Check size={14} />
-                  Enregistrer
-                </button>
-              </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setPrintModalOpen(true)}
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-lg border border-[#2E3442] bg-[#0F1115] text-[13px] font-medium text-[#D4D4D8] hover:text-white hover:border-[#4B5563] cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+              >
+                <Printer size={15} aria-hidden="true" />
+                <span>Imprimer</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={openAdd}
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-lg bg-[#C35100] text-white text-[14px] font-semibold hover:bg-[#9A3412] cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514] focus-visible:ring-offset-2 focus-visible:ring-offset-[#161920]"
+              >
+                <Plus size={16} aria-hidden="true" />
+                <span>Ajouter un nouveau venu</span>
+              </button>
             </div>
           </div>
-        )}
 
-        {/* MODALE : SUPPRESSION */}
-        {modal === 'delete' && selectedNewcomer && (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-4"
-            style={{ background: 'rgba(0,0,0,0.8)', backdropFilter: 'blur(8px)' }}
-          >
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden animate-fade-in">
-              <div className="p-6 text-center space-y-4">
-                <div className="w-12 h-12 rounded-full bg-rose-500/10 text-rose-400 flex items-center justify-center mx-auto">
-                  <Trash2 size={24} />
-                </div>
-                <div>
-                  <h3 className="text-white font-bold text-base">Supprimer le nouveau venu ?</h3>
-                  <p className="text-slate-400 text-xs mt-1">
-                    Voulez-vous vraiment retirer la fiche de{' '}
-                    <strong>
-                      {selectedNewcomer.firstname} {selectedNewcomer.lastname}
-                    </strong>{' '}
-                    ? cette action est irréversible.
-                  </p>
-                </div>
-              </div>
-              <div className="flex justify-end gap-3 px-6 py-4 border-t border-slate-800 bg-slate-900/50">
-                <button
-                  onClick={() => setModal(null)}
-                  className="px-5 py-2.5 rounded-xl text-xs bg-slate-800 hover:bg-slate-750 text-white font-bold transition-colors border border-slate-750 cursor-pointer"
-                >
-                  Annuler
-                </button>
-                <button
-                  onClick={handleDelete}
-                  className="px-5 py-2.5 rounded-xl text-xs bg-rose-500 hover:bg-rose-600 text-white font-bold transition-colors shadow-lg cursor-pointer"
-                >
-                  Supprimer
-                </button>
-              </div>
+          {/* ── Tableau ── */}
+          <div className="rounded-xl border border-[#262B36] bg-[#161920] overflow-hidden">
+            <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-4 border-b border-[#222732]">
+              <h2 className="text-[15px] font-semibold text-[#F4F4F5] flex items-center gap-2">
+                <UserPlus size={17} aria-hidden="true" className="text-[#FDBA74] shrink-0" />
+                <span>Fiches d'accueil</span>
+                <span className="text-[13px] font-normal text-[#A1A1AA] tabular-nums">
+                  ({totalCount})
+                </span>
+              </h2>
             </div>
-          </div>
-        )}
 
-        {/* MODALE : IMPRESSION REPORT CONFIG */}
-        {printModalOpen && (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-4"
-            style={{ background: 'rgba(0,0,0,0.8)', backdropFilter: 'blur(8px)' }}
-          >
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden animate-fade-in">
-              {/* En-tête modale */}
-              <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-900/50">
-                <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-primary/10 flex items-center justify-center text-primary">
-                    <Printer size={18} />
-                  </div>
-                  <div>
-                    <h3 className="text-white font-bold text-sm">Imprimer les Nouveaux Venus</h3>
-                    <p className="text-slate-400 text-[10px]">Configurez la période du rapport</p>
-                  </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[#222732] bg-[#12151B]">
+                    <th
+                      scope="col"
+                      className="px-4 sm:px-5 py-3.5 text-[12px] font-semibold uppercase tracking-[0.04em] text-[#A1A1AA] whitespace-nowrap"
+                    >
+                      Date d'arrivée
+                    </th>
+                    <th
+                      scope="col"
+                      className="px-4 sm:px-5 py-3.5 text-[12px] font-semibold uppercase tracking-[0.04em] text-[#A1A1AA] whitespace-nowrap"
+                    >
+                      Nom complet
+                    </th>
+                    <th
+                      scope="col"
+                      className="px-4 sm:px-5 py-3.5 text-[12px] font-semibold uppercase tracking-[0.04em] text-[#A1A1AA] whitespace-nowrap"
+                    >
+                      Genre
+                    </th>
+                    <th
+                      scope="col"
+                      className="px-4 sm:px-5 py-3.5 text-[12px] font-semibold uppercase tracking-[0.04em] text-[#A1A1AA] whitespace-nowrap"
+                    >
+                      Contact
+                    </th>
+                    <th
+                      scope="col"
+                      className="px-4 sm:px-5 py-3.5 text-[12px] font-semibold uppercase tracking-[0.04em] text-[#A1A1AA] whitespace-nowrap"
+                    >
+                      Profession / État civil
+                    </th>
+                    <th
+                      scope="col"
+                      className="px-4 sm:px-5 py-3.5 text-[12px] font-semibold uppercase tracking-[0.04em] text-[#A1A1AA] whitespace-nowrap"
+                    >
+                      Origine
+                    </th>
+                    <th
+                      scope="col"
+                      className="px-4 sm:px-5 py-3.5 text-[12px] font-semibold uppercase tracking-[0.04em] text-[#A1A1AA] whitespace-nowrap"
+                    >
+                      Décisions &amp; intégration
+                    </th>
+                    <th
+                      scope="col"
+                      className="px-4 sm:px-5 py-3.5 text-right text-[12px] font-semibold uppercase tracking-[0.04em] text-[#A1A1AA] whitespace-nowrap"
+                    >
+                      Actions
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#222732]">
+                  {newcomersList.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="px-6 py-12 text-center text-[14px] text-[#A1A1AA]">
+                        Aucun nouveau venu trouvé pour les critères sélectionnés.
+                      </td>
+                    </tr>
+                  ) : (
+                    newcomersList.map((nv) => {
+                      const displayName = `${nv.lastname || ''} ${nv.firstname || ''}`.trim()
+                      const decisions: Array<{ label: string; highlight?: boolean }> = []
+                      if (nv.receiveJesus) decisions.push({ label: 'Reçu Jésus', highlight: true })
+                      if (nv.baptized) decisions.push({ label: 'Baptisé(e)' })
+                      if (nv.spiritualFollowup) decisions.push({ label: 'Suivi spirituel' })
+                      if (nv.joinCell) decisions.push({ label: 'Cellule' })
+                      if (nv.serve) decisions.push({ label: 'Servir' })
+                      if (nv.comeBack) decisions.push({ label: 'Revenir' })
+
+                      return (
+                        <tr key={nv.id} className="hover:bg-[#1E232E]/60 transition-colors">
+                          <td className="px-4 sm:px-5 py-3.5 text-[13px] text-[#D4D4D8] tabular-nums whitespace-nowrap">
+                            {formatFrenchDate(nv.date) || '—'}
+                          </td>
+                          <td className="px-4 sm:px-5 py-3.5 text-[14px] font-medium text-[#F4F4F5] whitespace-nowrap">
+                            {displayName}
+                          </td>
+                          <td className="px-4 sm:px-5 py-3.5 text-[13px] text-[#D4D4D8] whitespace-nowrap">
+                            {nv.gender === 'M' ? 'Homme' : nv.gender === 'F' ? 'Femme' : '—'}
+                          </td>
+                          <td className="px-4 sm:px-5 py-3.5 whitespace-nowrap">
+                            <div className="text-[13px] font-medium text-[#F4F4F5] tabular-nums">
+                              {nv.phone || '—'}
+                            </div>
+                            {nv.email && (
+                              <div className="text-[12px] text-[#A1A1AA]">{nv.email}</div>
+                            )}
+                          </td>
+                          <td className="px-4 sm:px-5 py-3.5">
+                            <div className="text-[13px] text-[#D4D4D8] capitalize">
+                              {nv.profession || '—'}
+                            </div>
+                            <div className="text-[12px] text-[#A1A1AA] capitalize">
+                              {nv.maritalStatus || '—'}
+                            </div>
+                          </td>
+                          <td
+                            className="px-4 sm:px-5 py-3.5 text-[13px] text-[#B5BCCB] max-w-[180px] truncate"
+                            title={getHeardAboutLabel(nv.heardAbout)}
+                          >
+                            {getHeardAboutLabel(nv.heardAbout)}
+                          </td>
+                          <td className="px-4 sm:px-5 py-3.5">
+                            {decisions.length > 0 ? (
+                              <div className="flex flex-wrap gap-1.5">
+                                {decisions.map((d) => (
+                                  <span
+                                    key={d.label}
+                                    className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-medium ${
+                                      d.highlight
+                                        ? 'border-[#C35100]/40 bg-[#C35100]/12 text-[#FDBA74]'
+                                        : 'border-[#2E3442] bg-[#1E232E] text-[#D4D4D8]'
+                                    }`}
+                                  >
+                                    {d.label}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              <span className="text-[12px] text-[#8B93A7] italic">Aucune</span>
+                            )}
+                          </td>
+                          <td className="px-4 sm:px-5 py-3.5 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => openEdit(nv)}
+                                aria-label={`Modifier ${displayName}`}
+                                className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] lg:min-w-[36px] lg:min-h-[36px] rounded-lg text-[#B5BCCB] hover:text-white hover:bg-[#1E232E] cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+                              >
+                                <Pencil size={15} aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openDelete(nv)}
+                                aria-label={`Supprimer ${displayName}`}
+                                className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] lg:min-w-[36px] lg:min-h-[36px] rounded-lg text-[#B5BCCB] hover:text-[#FCA5A5] hover:bg-[#DC2626]/12 cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F87171]"
+                              >
+                                <Trash2 size={15} aria-hidden="true" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      )
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <Pagination meta={newcomers?.meta} links={newcomers?.links} />
+          </div>
+        </div>
+
+        {/* ── Modale Ajout / Modification ── */}
+        <AdminModal
+          isOpen={modal === 'add' || modal === 'edit'}
+          onClose={closeModal}
+          title={modal === 'add' ? 'Ajouter un nouveau venu' : 'Modifier la fiche de nouveau venu'}
+          subtitle="Renseignez les coordonnées et les étapes d'intégration souhaitées."
+          size="lg"
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={closeModal}
+                className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-lg border border-[#2E3442] bg-[#161920] text-[13px] font-medium text-[#D4D4D8] hover:border-[#4B5563] hover:text-white cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+              >
+                Annuler
+              </button>
+              <button
+                type="submit"
+                form={formId}
+                disabled={form.processing}
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-lg bg-[#C35100] text-white text-[13px] font-semibold hover:bg-[#9A3412] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514] focus-visible:ring-offset-2 focus-visible:ring-offset-[#12151B]"
+              >
+                {form.processing ? (
+                  <>
+                    <Loader2
+                      size={15}
+                      aria-hidden="true"
+                      className="animate-spin motion-reduce:animate-none"
+                    />
+                    <span>Enregistrement…</span>
+                  </>
+                ) : (
+                  <>
+                    <Check size={15} aria-hidden="true" />
+                    <span>Enregistrer</span>
+                  </>
+                )}
+              </button>
+            </>
+          }
+        >
+          <form id={formId} onSubmit={submit} className="space-y-6">
+            {/* Section 1 : Identité */}
+            <div className="space-y-4">
+              <h3 className="text-[13px] font-semibold text-[#FDBA74] flex items-center gap-2 pb-2 border-b border-[#222732]">
+                <User size={14} aria-hidden="true" />
+                <span>Informations personnelles</span>
+              </h3>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label
+                    htmlFor={`${uid}-date`}
+                    className="block text-[13px] font-medium text-[#D4D4D8] mb-1.5"
+                  >
+                    Date d'arrivée{' '}
+                    <span aria-hidden="true" className="text-[#F87171]">
+                      *
+                    </span>
+                  </label>
+                  <input
+                    id={`${uid}-date`}
+                    name="date"
+                    type="date"
+                    value={form.data.date}
+                    onChange={(e) => form.setData('date', e.target.value)}
+                    aria-invalid={Boolean(form.errors.date)}
+                    aria-describedby={form.errors.date ? `${uid}-date-err` : undefined}
+                    className={`${getFieldClass(form.errors.date)} cursor-pointer`}
+                    required
+                  />
+                  {form.errors.date && (
+                    <p
+                      id={`${uid}-date-err`}
+                      role="alert"
+                      className="mt-1.5 flex items-center gap-1.5 text-[12px] font-medium text-[#FCA5A5]"
+                    >
+                      <AlertCircle size={13} aria-hidden="true" className="shrink-0" />
+                      <span>{form.errors.date}</span>
+                    </p>
+                  )}
                 </div>
-                <button
-                  onClick={() => setPrintModalOpen(false)}
-                  className="text-slate-500 hover:text-white p-1.5 rounded-lg hover:bg-slate-800 transition-colors"
-                >
-                  <X size={16} />
-                </button>
+
+                <div>
+                  <label
+                    htmlFor={`${uid}-lastname`}
+                    className="block text-[13px] font-medium text-[#D4D4D8] mb-1.5"
+                  >
+                    Nom{' '}
+                    <span aria-hidden="true" className="text-[#F87171]">
+                      *
+                    </span>
+                  </label>
+                  <input
+                    id={`${uid}-lastname`}
+                    name="lastname"
+                    type="text"
+                    autoComplete="family-name"
+                    value={form.data.lastname}
+                    onChange={(e) => form.setData('lastname', e.target.value)}
+                    aria-invalid={Boolean(form.errors.lastname)}
+                    aria-describedby={form.errors.lastname ? `${uid}-lastname-err` : undefined}
+                    placeholder="Ex. Kabanga…"
+                    className={getFieldClass(form.errors.lastname)}
+                    required
+                  />
+                  {form.errors.lastname && (
+                    <p
+                      id={`${uid}-lastname-err`}
+                      role="alert"
+                      className="mt-1.5 flex items-center gap-1.5 text-[12px] font-medium text-[#FCA5A5]"
+                    >
+                      <AlertCircle size={13} aria-hidden="true" className="shrink-0" />
+                      <span>{form.errors.lastname}</span>
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label
+                    htmlFor={`${uid}-firstname`}
+                    className="block text-[13px] font-medium text-[#D4D4D8] mb-1.5"
+                  >
+                    Prénom{' '}
+                    <span aria-hidden="true" className="text-[#F87171]">
+                      *
+                    </span>
+                  </label>
+                  <input
+                    id={`${uid}-firstname`}
+                    name="firstname"
+                    type="text"
+                    autoComplete="given-name"
+                    value={form.data.firstname}
+                    onChange={(e) => form.setData('firstname', e.target.value)}
+                    aria-invalid={Boolean(form.errors.firstname)}
+                    aria-describedby={form.errors.firstname ? `${uid}-firstname-err` : undefined}
+                    placeholder="Ex. Jonathan…"
+                    className={getFieldClass(form.errors.firstname)}
+                    required
+                  />
+                  {form.errors.firstname && (
+                    <p
+                      id={`${uid}-firstname-err`}
+                      role="alert"
+                      className="mt-1.5 flex items-center gap-1.5 text-[12px] font-medium text-[#FCA5A5]"
+                    >
+                      <AlertCircle size={13} aria-hidden="true" className="shrink-0" />
+                      <span>{form.errors.firstname}</span>
+                    </p>
+                  )}
+                </div>
               </div>
 
-              {/* Corps de la modale */}
-              <div className="px-6 py-5 space-y-4">
-                {/* SELECT : Type de période */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
-                  <label className="block text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
-                    Type de période
+                  <label
+                    htmlFor={`${uid}-gender`}
+                    className="block text-[13px] font-medium text-[#D4D4D8] mb-1.5"
+                  >
+                    Genre{' '}
+                    <span aria-hidden="true" className="text-[#F87171]">
+                      *
+                    </span>
                   </label>
                   <select
-                    value={printPeriodType}
-                    onChange={(e) => setPrintPeriodType(e.target.value as any)}
-                    className="w-full px-3 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white font-semibold focus:outline-none focus:border-primary cursor-pointer font-bold"
+                    id={`${uid}-gender`}
+                    name="gender"
+                    value={form.data.gender}
+                    onChange={(e) => form.setData('gender', e.target.value as 'M' | 'F')}
+                    aria-invalid={Boolean(form.errors.gender)}
+                    aria-describedby={form.errors.gender ? `${uid}-gender-err` : undefined}
+                    className={`${getFieldClass(form.errors.gender)} cursor-pointer`}
                   >
-                    <option value="all">Toutes les années et tous les mois</option>
-                    <option value="year">Année entière</option>
-                    <option value="month-year">Mois spécifique</option>
+                    <option value="M" className="bg-[#0F1115] text-[#F4F4F5]">
+                      Homme
+                    </option>
+                    <option value="F" className="bg-[#0F1115] text-[#F4F4F5]">
+                      Femme
+                    </option>
                   </select>
+                  {form.errors.gender && (
+                    <p
+                      id={`${uid}-gender-err`}
+                      role="alert"
+                      className="mt-1.5 flex items-center gap-1.5 text-[12px] font-medium text-[#FCA5A5]"
+                    >
+                      <AlertCircle size={13} aria-hidden="true" className="shrink-0" />
+                      <span>{form.errors.gender}</span>
+                    </p>
+                  )}
                 </div>
 
-                {/* SELECT : Année (visible pour month-year et year) */}
-                {(printPeriodType === 'month-year' || printPeriodType === 'year') && (
-                  <div>
-                    <label className="block text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
-                      Année
-                    </label>
-                    {availableYears.length === 0 ? (
-                      <p className="text-slate-500 text-xs italic">Aucun enregistrement en base</p>
-                    ) : (
-                      <select
-                        value={printYear}
-                        onChange={(e) => setPrintYear(Number(e.target.value))}
-                        className="w-full px-3 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white font-semibold focus:outline-none focus:border-primary cursor-pointer font-bold"
-                      >
-                        {availableYears.map((yr) => (
-                          <option key={yr} value={yr}>
-                            {yr}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                  </div>
-                )}
-
-                {/* SELECT : Mois (visible seulement pour month-year) */}
-                {printPeriodType === 'month-year' && (
-                  <div>
-                    <label className="block text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
-                      Mois
-                    </label>
-                    <select
-                      value={printMonth}
-                      onChange={(e) =>
-                        setPrintMonth(e.target.value === '' ? '' : Number(e.target.value))
-                      }
-                      className="w-full px-3 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white font-semibold focus:outline-none focus:border-primary cursor-pointer font-bold"
+                <div>
+                  <label
+                    htmlFor={`${uid}-profession`}
+                    className="block text-[13px] font-medium text-[#D4D4D8] mb-1.5"
+                  >
+                    Profession
+                  </label>
+                  <input
+                    id={`${uid}-profession`}
+                    name="profession"
+                    type="text"
+                    value={form.data.profession}
+                    onChange={(e) => form.setData('profession', e.target.value)}
+                    aria-invalid={Boolean(form.errors.profession)}
+                    aria-describedby={form.errors.profession ? `${uid}-profession-err` : undefined}
+                    placeholder="Ex. Informaticien, étudiant…"
+                    className={getFieldClass(form.errors.profession)}
+                  />
+                  {form.errors.profession && (
+                    <p
+                      id={`${uid}-profession-err`}
+                      role="alert"
+                      className="mt-1.5 flex items-center gap-1.5 text-[12px] font-medium text-[#FCA5A5]"
                     >
-                      <option value="">— Tous les mois de l'année —</option>
-                      {printAvailableMonths.map((m) => (
-                        <option key={m} value={m}>
-                          {MONTHS[m - 1].label} {printYear}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-              </div>
+                      <AlertCircle size={13} aria-hidden="true" className="shrink-0" />
+                      <span>{form.errors.profession}</span>
+                    </p>
+                  )}
+                </div>
 
-              {/* Pied modale */}
-              <div className="flex justify-end gap-3 px-6 py-4 border-t border-slate-800 bg-slate-900/50">
-                <button
-                  onClick={() => setPrintModalOpen(false)}
-                  className="px-5 py-2.5 rounded-xl text-xs bg-slate-800 hover:bg-slate-750 text-white font-bold transition-colors border border-slate-750 cursor-pointer"
-                >
-                  Annuler
-                </button>
-                <button
-                  onClick={launchPrint}
-                  className="flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs bg-primary hover:bg-primary/90 text-white font-bold transition-colors shadow-md shadow-primary/15 cursor-pointer"
-                >
-                  <Printer size={13} />
-                  Lancer l'impression
-                </button>
+                <div>
+                  <label
+                    htmlFor={`${uid}-maritalStatus`}
+                    className="block text-[13px] font-medium text-[#D4D4D8] mb-1.5"
+                  >
+                    État civil
+                  </label>
+                  <select
+                    id={`${uid}-maritalStatus`}
+                    name="maritalStatus"
+                    value={form.data.maritalStatus}
+                    onChange={(e) => form.setData('maritalStatus', e.target.value)}
+                    aria-invalid={Boolean(form.errors.maritalStatus)}
+                    aria-describedby={
+                      form.errors.maritalStatus ? `${uid}-maritalStatus-err` : undefined
+                    }
+                    className={`${getFieldClass(form.errors.maritalStatus)} cursor-pointer`}
+                  >
+                    <option value="célibataire" className="bg-[#0F1115] text-[#F4F4F5]">
+                      Célibataire
+                    </option>
+                    <option value="marié" className="bg-[#0F1115] text-[#F4F4F5]">
+                      Marié(e)
+                    </option>
+                    <option value="fiancé" className="bg-[#0F1115] text-[#F4F4F5]">
+                      Fiancé(e)
+                    </option>
+                    <option value="veuf" className="bg-[#0F1115] text-[#F4F4F5]">
+                      Veuf / Veuve
+                    </option>
+                    <option value="divorcé" className="bg-[#0F1115] text-[#F4F4F5]">
+                      Divorcé(e)
+                    </option>
+                  </select>
+                  {form.errors.maritalStatus && (
+                    <p
+                      id={`${uid}-maritalStatus-err`}
+                      role="alert"
+                      className="mt-1.5 flex items-center gap-1.5 text-[12px] font-medium text-[#FCA5A5]"
+                    >
+                      <AlertCircle size={13} aria-hidden="true" className="shrink-0" />
+                      <span>{form.errors.maritalStatus}</span>
+                    </p>
+                  )}
+                </div>
               </div>
             </div>
+
+            {/* Section 2 : Coordonnées */}
+            <div className="space-y-4">
+              <h3 className="text-[13px] font-semibold text-[#FDBA74] flex items-center gap-2 pb-2 border-b border-[#222732]">
+                <MapPin size={14} aria-hidden="true" />
+                <span>Coordonnées &amp; contact</span>
+              </h3>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label
+                    htmlFor={`${uid}-phone`}
+                    className="block text-[13px] font-medium text-[#D4D4D8] mb-1.5"
+                  >
+                    Téléphone
+                  </label>
+                  <input
+                    id={`${uid}-phone`}
+                    name="phone"
+                    type="tel"
+                    autoComplete="tel"
+                    maxLength={10}
+                    value={form.data.phone}
+                    onChange={(e) => form.setData('phone', e.target.value)}
+                    aria-invalid={Boolean(form.errors.phone)}
+                    aria-describedby={form.errors.phone ? `${uid}-phone-err` : undefined}
+                    placeholder="Ex. 0812345678…"
+                    className={getFieldClass(form.errors.phone)}
+                  />
+                  {form.errors.phone && (
+                    <p
+                      id={`${uid}-phone-err`}
+                      role="alert"
+                      className="mt-1.5 flex items-center gap-1.5 text-[12px] font-medium text-[#FCA5A5]"
+                    >
+                      <AlertCircle size={13} aria-hidden="true" className="shrink-0" />
+                      <span>{form.errors.phone}</span>
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label
+                    htmlFor={`${uid}-email`}
+                    className="block text-[13px] font-medium text-[#D4D4D8] mb-1.5"
+                  >
+                    Adresse e-mail
+                  </label>
+                  <input
+                    id={`${uid}-email`}
+                    name="email"
+                    type="email"
+                    autoComplete="email"
+                    spellCheck={false}
+                    value={form.data.email}
+                    onChange={(e) => form.setData('email', e.target.value)}
+                    aria-invalid={Boolean(form.errors.email)}
+                    aria-describedby={form.errors.email ? `${uid}-email-err` : undefined}
+                    placeholder="contact@exemple.com…"
+                    className={getFieldClass(form.errors.email)}
+                  />
+                  {form.errors.email && (
+                    <p
+                      id={`${uid}-email-err`}
+                      role="alert"
+                      className="mt-1.5 flex items-center gap-1.5 text-[12px] font-medium text-[#FCA5A5]"
+                    >
+                      <AlertCircle size={13} aria-hidden="true" className="shrink-0" />
+                      <span>{form.errors.email}</span>
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label
+                    htmlFor={`${uid}-city`}
+                    className="block text-[13px] font-medium text-[#D4D4D8] mb-1.5"
+                  >
+                    Ville
+                  </label>
+                  <input
+                    id={`${uid}-city`}
+                    name="city"
+                    type="text"
+                    autoComplete="address-level2"
+                    value={form.data.city}
+                    onChange={(e) => form.setData('city', e.target.value)}
+                    aria-invalid={Boolean(form.errors.city)}
+                    aria-describedby={form.errors.city ? `${uid}-city-err` : undefined}
+                    className={getFieldClass(form.errors.city)}
+                  />
+                  {form.errors.city && (
+                    <p
+                      id={`${uid}-city-err`}
+                      role="alert"
+                      className="mt-1.5 flex items-center gap-1.5 text-[12px] font-medium text-[#FCA5A5]"
+                    >
+                      <AlertCircle size={13} aria-hidden="true" className="shrink-0" />
+                      <span>{form.errors.city}</span>
+                    </p>
+                  )}
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor={`${uid}-address`}
+                    className="block text-[13px] font-medium text-[#D4D4D8] mb-1.5"
+                  >
+                    Adresse
+                  </label>
+                  <input
+                    id={`${uid}-address`}
+                    name="address"
+                    type="text"
+                    autoComplete="street-address"
+                    value={form.data.address}
+                    onChange={(e) => form.setData('address', e.target.value)}
+                    aria-invalid={Boolean(form.errors.address)}
+                    aria-describedby={form.errors.address ? `${uid}-address-err` : undefined}
+                    placeholder="N° avenue, quartier, commune…"
+                    className={getFieldClass(form.errors.address)}
+                  />
+                  {form.errors.address && (
+                    <p
+                      id={`${uid}-address-err`}
+                      role="alert"
+                      className="mt-1.5 flex items-center gap-1.5 text-[12px] font-medium text-[#FCA5A5]"
+                    >
+                      <AlertCircle size={13} aria-hidden="true" className="shrink-0" />
+                      <span>{form.errors.address}</span>
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Section 3 : Intégration spirituelle */}
+            <div className="space-y-4">
+              <h3 className="text-[13px] font-semibold text-[#FDBA74] flex items-center gap-2 pb-2 border-b border-[#222732]">
+                <HeartPulse size={14} aria-hidden="true" />
+                <span>Suivi spirituel &amp; intégration</span>
+              </h3>
+
+              <div>
+                <label
+                  htmlFor={`${uid}-heardAbout`}
+                  className="block text-[13px] font-medium text-[#D4D4D8] mb-1.5"
+                >
+                  Comment a-t-il / elle connu l'église ?
+                </label>
+                <select
+                  id={`${uid}-heardAbout`}
+                  name="heardAbout"
+                  value={form.data.heardAbout}
+                  onChange={(e) => form.setData('heardAbout', e.target.value)}
+                  aria-invalid={Boolean(form.errors.heardAbout)}
+                  aria-describedby={form.errors.heardAbout ? `${uid}-heardAbout-err` : undefined}
+                  className={`${getFieldClass(form.errors.heardAbout)} cursor-pointer`}
+                >
+                  {HEARD_ABOUT_OPTIONS.map((opt) => (
+                    <option
+                      key={opt.value}
+                      value={opt.value}
+                      className="bg-[#0F1115] text-[#F4F4F5]"
+                    >
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                {form.errors.heardAbout && (
+                  <p
+                    id={`${uid}-heardAbout-err`}
+                    role="alert"
+                    className="mt-1.5 flex items-center gap-1.5 text-[12px] font-medium text-[#FCA5A5]"
+                  >
+                    <AlertCircle size={13} aria-hidden="true" className="shrink-0" />
+                    <span>{form.errors.heardAbout}</span>
+                  </p>
+                )}
+              </div>
+
+              <fieldset className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 rounded-xl border border-[#262B36] bg-[#0F1115] p-3">
+                <legend className="sr-only">Décisions et souhaits d'intégration</legend>
+                {[
+                  { key: 'baptized' as const, label: 'Baptisé(e)' },
+                  { key: 'spiritualFollowup' as const, label: 'Suivi spirituel' },
+                  { key: 'receiveJesus' as const, label: 'Recevoir Jésus' },
+                  { key: 'joinCell' as const, label: 'Rejoindre une cellule' },
+                  { key: 'serve' as const, label: "Servir à l'église" },
+                  { key: 'comeBack' as const, label: 'Revenir prochainement' },
+                ].map((item) => (
+                  <label
+                    key={item.key}
+                    className="flex items-center gap-2.5 min-h-[44px] lg:min-h-[38px] px-2.5 rounded-lg hover:bg-[#161920] cursor-pointer select-none transition-colors touch-manipulation"
+                  >
+                    <input
+                      type="checkbox"
+                      name={item.key}
+                      checked={form.data[item.key]}
+                      onChange={(e) => form.setData(item.key, e.target.checked)}
+                      className="w-4 h-4 accent-[#C35100] rounded cursor-pointer"
+                    />
+                    <span className="text-[13px] font-medium text-[#E4E4E7]">{item.label}</span>
+                  </label>
+                ))}
+              </fieldset>
+            </div>
+
+            {/* Section 4 : Suggestions */}
+            <div className="space-y-3">
+              <h3 className="text-[13px] font-semibold text-[#FDBA74] flex items-center gap-2 pb-2 border-b border-[#222732]">
+                <Sparkles size={14} aria-hidden="true" />
+                <span>Suggestions &amp; remarques</span>
+              </h3>
+
+              <div>
+                <label
+                  htmlFor={`${uid}-suggestions`}
+                  className="block text-[13px] font-medium text-[#D4D4D8] mb-1.5"
+                >
+                  Remarques exprimées
+                </label>
+                <textarea
+                  id={`${uid}-suggestions`}
+                  name="suggestions"
+                  value={form.data.suggestions}
+                  onChange={(e) => form.setData('suggestions', e.target.value)}
+                  aria-invalid={Boolean(form.errors.suggestions)}
+                  aria-describedby={form.errors.suggestions ? `${uid}-suggestions-err` : undefined}
+                  placeholder="Commentaires, remarques ou besoins spécifiques exprimés…"
+                  rows={3}
+                  className={`w-full rounded-lg border bg-[#0F1115] px-3.5 py-2.5 text-[14px] text-[#F4F4F5] placeholder:text-[#8B93A7] resize-none transition-colors focus-visible:outline-none focus-visible:ring-2 ${
+                    form.errors.suggestions
+                      ? 'border-[#F87171] focus-visible:ring-[#F87171]/40'
+                      : 'border-[#2E3442] focus:border-[#E06514] focus-visible:ring-[#E06514]/40'
+                  }`}
+                />
+                {form.errors.suggestions && (
+                  <p
+                    id={`${uid}-suggestions-err`}
+                    role="alert"
+                    className="mt-1.5 flex items-center gap-1.5 text-[12px] font-medium text-[#FCA5A5]"
+                  >
+                    <AlertCircle size={13} aria-hidden="true" className="shrink-0" />
+                    <span>{form.errors.suggestions}</span>
+                  </p>
+                )}
+              </div>
+            </div>
+          </form>
+        </AdminModal>
+
+        {/* ── Modale Suppression ── */}
+        <AdminModal
+          isOpen={modal === 'delete' && Boolean(selectedNewcomer)}
+          onClose={closeModal}
+          title="Supprimer le nouveau venu"
+          size="sm"
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={closeModal}
+                className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-lg border border-[#2E3442] bg-[#161920] text-[13px] font-medium text-[#D4D4D8] hover:border-[#4B5563] hover:text-white cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                onClick={handleDelete}
+                disabled={isDeleting}
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-lg bg-[#DC2626] text-white text-[13px] font-semibold hover:bg-[#B91C1C] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F87171]"
+              >
+                {isDeleting ? 'Suppression…' : 'Supprimer'}
+              </button>
+            </>
+          }
+        >
+          {selectedNewcomer && (
+            <p className="text-[14px] text-[#D4D4D8] leading-relaxed">
+              Voulez-vous vraiment retirer la fiche de{' '}
+              <strong className="font-semibold text-[#F4F4F5]">
+                {selectedNewcomer.firstname} {selectedNewcomer.lastname}
+              </strong>{' '}
+              ? Cette action est irréversible.
+            </p>
+          )}
+        </AdminModal>
+
+        {/* ── Modale Impression ── */}
+        <AdminModal
+          isOpen={printModalOpen}
+          onClose={() => setPrintModalOpen(false)}
+          title="Imprimer les nouveaux venus"
+          subtitle="Sélectionnez la période couverte par le rapport A4 paysage."
+          size="sm"
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={() => setPrintModalOpen(false)}
+                className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-lg border border-[#2E3442] bg-[#161920] text-[13px] font-medium text-[#D4D4D8] hover:border-[#4B5563] hover:text-white cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                onClick={launchPrint}
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-lg bg-[#C35100] text-white text-[13px] font-semibold hover:bg-[#9A3412] cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+              >
+                <Printer size={15} aria-hidden="true" />
+                <span>Ouvrir l'aperçu</span>
+              </button>
+            </>
+          }
+        >
+          <div className="space-y-4">
+            <div>
+              <label
+                htmlFor={`${uid}-print-period`}
+                className="block text-[13px] font-medium text-[#D4D4D8] mb-1.5"
+              >
+                Type de période
+              </label>
+              <select
+                id={`${uid}-print-period`}
+                value={printPeriodType}
+                onChange={(e) =>
+                  setPrintPeriodType(e.target.value as 'all' | 'year' | 'month-year')
+                }
+                className={`${getFieldClass()} cursor-pointer`}
+              >
+                <option value="all" className="bg-[#0F1115] text-[#F4F4F5]">
+                  Toutes les années et tous les mois
+                </option>
+                <option value="year" className="bg-[#0F1115] text-[#F4F4F5]">
+                  Année entière
+                </option>
+                <option value="month-year" className="bg-[#0F1115] text-[#F4F4F5]">
+                  Mois spécifique
+                </option>
+              </select>
+            </div>
+
+            {(printPeriodType === 'month-year' || printPeriodType === 'year') && (
+              <div>
+                <label
+                  htmlFor={`${uid}-print-year`}
+                  className="block text-[13px] font-medium text-[#D4D4D8] mb-1.5"
+                >
+                  Année
+                </label>
+                {availableYears.length === 0 ? (
+                  <p className="text-[13px] text-[#A1A1AA] italic">Aucun enregistrement en base.</p>
+                ) : (
+                  <select
+                    id={`${uid}-print-year`}
+                    value={printYear}
+                    onChange={(e) => setPrintYear(Number(e.target.value))}
+                    className={`${getFieldClass()} cursor-pointer`}
+                  >
+                    {availableYears.map((yr) => (
+                      <option key={yr} value={yr} className="bg-[#0F1115] text-[#F4F4F5]">
+                        {yr}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            )}
+
+            {printPeriodType === 'month-year' && (
+              <div>
+                <label
+                  htmlFor={`${uid}-print-month`}
+                  className="block text-[13px] font-medium text-[#D4D4D8] mb-1.5"
+                >
+                  Mois
+                </label>
+                <select
+                  id={`${uid}-print-month`}
+                  value={printMonth}
+                  onChange={(e) =>
+                    setPrintMonth(e.target.value === '' ? '' : Number(e.target.value))
+                  }
+                  className={`${getFieldClass()} cursor-pointer`}
+                >
+                  <option value="" className="bg-[#0F1115] text-[#F4F4F5]">
+                    Tous les mois de l'année
+                  </option>
+                  {printAvailableMonths.map((m) => (
+                    <option key={m} value={m} className="bg-[#0F1115] text-[#F4F4F5]">
+                      {MONTHS[m - 1]?.label} {printYear}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
-        )}
+        </AdminModal>
       </AdminLayout>
     </>
   )

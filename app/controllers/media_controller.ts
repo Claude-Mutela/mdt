@@ -24,7 +24,7 @@ export default class MediaController {
         id: m.id.toString(),
         title: m.title,
         category: m.catMedia?.name || 'Média',
-        date: m.date ? m.date.toFormat('dd LLL yyyy') : m.createdAt.toFormat('dd LLL yyyy'),
+        date: (m.date ? m.date.toISODate() : m.createdAt.toISODate()) || '',
         duration: m.duration ? new Date(m.duration * 1000).toISOString().substring(11, 19) : '',
         speaker: m.orateur,
         thumbnail: m.urlFile || '',
@@ -34,7 +34,7 @@ export default class MediaController {
         id: img.id.toString(),
         url: img.url,
         title: img.title || img.galery?.title || 'Sans titre',
-        date: img.date ? img.date.toFormat('dd LLL yyyy') : img.createdAt.toFormat('dd LLL yyyy'),
+        date: (img.date ? img.date.toISODate() : img.createdAt.toISODate()) || '',
       })),
     } as never)
   }
@@ -51,7 +51,7 @@ export default class MediaController {
         title: m.title,
         type: mapFormatToType(m.format),
         category: m.catMedia?.name || 'Média',
-        date: m.date ? m.date.toFormat('dd LLL yyyy') : m.createdAt.toFormat('dd LLL yyyy'),
+        date: (m.date ? m.date.toISODate() : m.createdAt.toISODate()) || '',
         duration: m.duration
           ? new Date(m.duration * 1000).toISOString().substring(11, 19)
           : undefined,

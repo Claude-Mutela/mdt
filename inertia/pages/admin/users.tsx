@@ -1,8 +1,21 @@
 import { Head, useForm } from '@inertiajs/react'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import AdminLayout from '../../layouts/admin'
+import AdminModal from '../../components/AdminModal'
 import Pagination from '../../components/Pagination'
-import { Plus, Search, Filter, Pencil, Trash2, X, Check, ShieldCheck } from 'lucide-react'
+import {
+  AlertCircle,
+  Check,
+  Eye,
+  EyeOff,
+  Loader2,
+  Pencil,
+  Plus,
+  Search,
+  ShieldCheck,
+  Trash2,
+  X,
+} from 'lucide-react'
 
 type Role =
   | 'admin'
@@ -14,6 +27,7 @@ type Role =
   | 'mdtcom'
   | 'administration'
   | 'porte_integration'
+
 type Statut = 'en_attente' | 'actif' | 'inactif' | 'suspendu'
 
 interface Utilisateur {
@@ -28,37 +42,78 @@ interface Utilisateur {
 interface UsersProps {
   users: {
     meta: any
-    links: any[]
+    links?: any[]
     data: Utilisateur[]
   }
 }
 
-const ROLES = [
-  'Tous',
-  'admin',
-  'user',
-  'pasteur',
-  'superadmin',
-  'tresorier',
-  'financier',
-  'mdtcom',
-  'administration',
-  'porte_integration',
+const ROLE_OPTIONS: Array<{ value: Role; label: string }> = [
+  { value: 'superadmin', label: 'Super Administrateur' },
+  { value: 'admin', label: 'Administrateur' },
+  { value: 'pasteur', label: 'Pasteur' },
+  { value: 'administration', label: 'Administration' },
+  { value: 'tresorier', label: 'Trésorier' },
+  { value: 'financier', label: 'Financier' },
+  { value: 'mdtcom', label: 'Communication MDT' },
+  { value: 'porte_integration', label: "Porte d'Intégration" },
+  { value: 'user', label: 'Utilisateur' },
 ]
-const STATUTS = [
-  { value: 'Tous', label: 'Tous' },
+
+const ROLE_LABELS: Record<string, string> = Object.fromEntries(
+  ROLE_OPTIONS.map((r) => [r.value, r.label])
+)
+
+const STATUT_OPTIONS: Array<{ value: Statut; label: string }> = [
   { value: 'en_attente', label: 'En attente' },
   { value: 'actif', label: 'Actif' },
   { value: 'inactif', label: 'Inactif' },
   { value: 'suspendu', label: 'Suspendu' },
 ]
 
+const STATUT_LABELS: Record<string, string> = Object.fromEntries(
+  STATUT_OPTIONS.map((s) => [s.value, s.label])
+)
+
+function getRoleBadgeClass(role: Role): string {
+  if (role === 'superadmin' || role === 'admin' || role === 'pasteur') {
+    return 'border-[#C35100]/40 bg-[#C35100]/12 text-[#FDBA74]'
+  }
+  if (role === 'user') {
+    return 'border-[#262B36] bg-[#12151B] text-[#B5BCCB]'
+  }
+  return 'border-[#2E3442] bg-[#1E232E] text-[#E4E4E7]'
+}
+
+function getStatutBadgeClass(statut: Statut): string {
+  switch (statut) {
+    case 'actif':
+      return 'border-[#16A34A]/35 bg-[#16A34A]/12 text-[#86EFAC]'
+    case 'en_attente':
+      return 'border-[#D97706]/35 bg-[#D97706]/12 text-[#FCD34D]'
+    case 'suspendu':
+      return 'border-[#DC2626]/35 bg-[#DC2626]/12 text-[#FCA5A5]'
+    default:
+      return 'border-[#3F4654] bg-[#1E232E] text-[#B5BCCB]'
+  }
+}
+
+function getFieldClass(hasError?: string): string {
+  return `w-full min-h-[44px] rounded-lg border px-3.5 py-2 text-[14px] text-[#F4F4F5] placeholder:text-[#8B93A7] bg-[#0F1115] transition-colors focus-visible:outline-none focus-visible:ring-2 ${
+    hasError
+      ? 'border-[#F87171] focus-visible:ring-[#F87171]/40'
+      : 'border-[#2E3442] focus:border-[#E06514] focus-visible:ring-[#E06514]/40'
+  }`
+}
+
 export default function AdminUsers({ users }: UsersProps) {
+  const uid = useId()
+  const formId = `${uid}-user-form`
   const [search, setSearch] = useState('')
   const [filtreRole, setFiltreRole] = useState('Tous')
   const [filtreStatut, setFiltreStatut] = useState('Tous')
   const [modal, setModal] = useState<'add' | 'edit' | 'delete' | null>(null)
   const [selected, setSelected] = useState<Utilisateur | null>(null)
+  const [showPassword, setShowPassword] = useState(false)
 
   const {
     data,
@@ -79,32 +134,42 @@ export default function AdminUsers({ users }: UsersProps) {
     status: 'en_attente' as Statut,
   })
 
-  const usersList = users.data || []
+  const usersList = users?.data || []
 
   const filtered = usersList.filter((u) => {
     const fullName = `${u.firstname || ''} ${u.lastname || ''}`.toLowerCase()
-    const matchSearch =
-      fullName.includes(search.toLowerCase()) ||
-      u.email.toLowerCase().includes(search.toLowerCase())
+    const q = search.trim().toLowerCase()
+    const matchSearch = !q || fullName.includes(q) || (u.email || '').toLowerCase().includes(q)
     const matchRole = filtreRole === 'Tous' || u.role === filtreRole
     const matchStatut = filtreStatut === 'Tous' || u.status === filtreStatut
     return matchSearch && matchRole && matchStatut
   })
 
+  const hasActiveFilters = Boolean(search || filtreRole !== 'Tous' || filtreStatut !== 'Tous')
+
+  function resetFilters() {
+    setSearch('')
+    setFiltreRole('Tous')
+    setFiltreStatut('Tous')
+  }
+
   function openAdd() {
     clearErrors()
     reset()
+    setSelected(null)
+    setShowPassword(false)
     setModal('add')
   }
 
   function openEdit(u: Utilisateur) {
     clearErrors()
     setSelected(u)
+    setShowPassword(false)
     setData({
       firstname: u.firstname || '',
       lastname: u.lastname || '',
       email: u.email || '',
-      password: '', // Laisser vide pour ne pas le modifier
+      password: '',
       role: u.role,
       status: u.status,
     })
@@ -119,11 +184,14 @@ export default function AdminUsers({ users }: UsersProps) {
   function closeModal() {
     setModal(null)
     setSelected(null)
+    setShowPassword(false)
+    clearErrors()
     reset()
   }
 
   function handleSave(e: React.FormEvent) {
     e.preventDefault()
+    if (processing) return
     if (modal === 'add') {
       post('/admin/users', {
         onSuccess: () => closeModal(),
@@ -136,390 +204,531 @@ export default function AdminUsers({ users }: UsersProps) {
   }
 
   function handleDelete() {
-    if (selected) {
-      destroy(`/admin/users/${selected.id}`, {
-        onSuccess: () => closeModal(),
-      })
-    }
-  }
-
-  // Helpers pour l'affichage
-  const getRoleBadge = (role: Role) => {
-    switch (role) {
-      case 'admin':
-        return 'bg-purple-500/10 text-purple-400 border border-purple-500/20'
-      case 'pasteur':
-        return 'bg-blue-500/10 text-blue-400 border border-blue-500/20'
-      case 'superadmin':
-        return 'bg-yellow-500/10 text-yellow-400 border border-yellow-500/20'
-      case 'tresorier':
-        return 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-      case 'financier':
-        return 'bg-teal-500/10 text-teal-400 border border-teal-500/20'
-      case 'mdtcom':
-        return 'bg-pink-500/10 text-pink-400 border border-pink-500/20'
-      case 'administration':
-        return 'bg-cyan-500/10 text-cyan-400 border border-cyan-500/20'
-      case 'porte_integration':
-        return 'bg-orange-500/10 text-orange-400 border border-orange-500/20'
-      case 'user':
-        return 'bg-slate-700 text-slate-300 border border-slate-600'
-      default:
-        return 'bg-slate-700 text-slate-300 border border-slate-600'
-    }
-  }
-
-  const getStatutBadge = (statut: Statut) => {
-    switch (statut) {
-      case 'en_attente':
-        return 'bg-yellow-500/10 text-yellow-400 border border-yellow-500/20'
-      case 'actif':
-        return 'bg-green-500/10 text-green-400 border border-green-500/20'
-      case 'inactif':
-        return 'bg-slate-700 text-slate-400 border border-slate-600'
-      case 'suspendu':
-        return 'bg-red-500/10 text-red-400 border border-red-500/20'
-      default:
-        return 'bg-slate-700 text-slate-400 border border-slate-600'
-    }
-  }
-
-  const getStatutLabel = (statut: string) => {
-    switch (statut) {
-      case 'en_attente':
-        return 'En attente'
-      case 'actif':
-        return 'Actif'
-      case 'inactif':
-        return 'Inactif'
-      case 'suspendu':
-        return 'Suspendu'
-      default:
-        return statut
-    }
+    if (!selected || processing) return
+    destroy(`/admin/users/${selected.id}`, {
+      onSuccess: () => closeModal(),
+    })
   }
 
   return (
     <>
       <Head title="Utilisateurs — Admin Phila MDT" />
       <AdminLayout title="Gestion des utilisateurs">
-        {/* ── Toolbar ── */}
-        <div className="flex flex-wrap gap-3 mb-6">
-          <div className="relative flex-1 min-w-48">
-            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Rechercher un utilisateur…"
-              className="w-full pl-9 pr-4 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:border-primary"
-            />
-          </div>
-          <div className="flex items-center gap-2">
-            <Filter size={15} className="text-slate-400" />
-            <select
-              value={filtreRole}
-              onChange={(e) => setFiltreRole(e.target.value)}
-              className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-slate-300 focus:outline-none focus:border-primary capitalize"
-            >
-              {ROLES.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
-            <select
-              value={filtreStatut}
-              onChange={(e) => setFiltreStatut(e.target.value)}
-              className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-slate-300 focus:outline-none focus:border-primary"
-            >
-              {STATUTS.map((s) => (
-                <option key={s.value} value={s.value}>
-                  {s.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <button
-            onClick={openAdd}
-            className="flex items-center gap-2 bg-primary hover:bg-primary-dark text-white px-4 py-2.5 rounded-xl text-sm font-semibold transition-colors shadow-lg shadow-primary/20"
-          >
-            <Plus size={16} /> Ajouter
-          </button>
-        </div>
+        <div className="space-y-6 [color-scheme:dark]">
+          {/* ── Barre d'outils & filtres ── */}
+          <div className="rounded-xl border border-[#262B36] bg-[#161920] p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5 flex-1">
+              <div className="relative flex-1 min-w-[220px]">
+                <Search
+                  size={15}
+                  aria-hidden="true"
+                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#8B93A7] pointer-events-none"
+                />
+                <input
+                  type="search"
+                  name="user-search"
+                  autoComplete="off"
+                  aria-label="Rechercher un utilisateur par nom ou e-mail"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Rechercher par nom ou e-mail…"
+                  className="w-full min-h-[44px] pl-10 pr-3.5 py-2 rounded-lg border border-[#2E3442] bg-[#0F1115] text-[14px] text-[#F4F4F5] placeholder:text-[#8B93A7] transition-colors focus:border-[#E06514] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]/40"
+                />
+              </div>
 
-        {/* ── Table ── */}
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
-          <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800">
-            <h2 className="text-white font-bold flex items-center gap-2">
-              <ShieldCheck size={18} className="text-primary" />
-              Comptes Utilisateurs{' '}
-              <span className="text-slate-400 font-normal text-sm">({filtered.length})</span>
-            </h2>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-slate-800 bg-slate-900/50">
-                  {['Utilisateur', 'Email', 'Rôle', 'Statut'].map((h) => (
-                    <th
-                      key={h}
-                      className="text-left text-slate-400 font-medium px-6 py-3 text-xs uppercase tracking-wider whitespace-nowrap"
-                    >
-                      {h}
-                    </th>
-                  ))}
-                  <th className="text-left text-slate-400 font-medium px-6 py-3 text-xs uppercase tracking-wider whitespace-nowrap">
-                    Actions
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.map((u) => (
-                  <tr
-                    key={u.id}
-                    className="border-b border-slate-800/50 hover:bg-slate-800/30 transition-colors"
-                  >
-                    <td className="px-6 py-4">
-                      <div className="flex items-center gap-3">
-                        <div className="w-8 h-8 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-300 text-xs font-bold shrink-0 uppercase">
-                          {u.firstname?.[0] || ''}
-                          {u.lastname?.[0] || ''}
-                        </div>
-                        <div className="flex flex-col">
-                          <span className="text-white font-medium whitespace-nowrap">
-                            {u.firstname} {u.lastname}
-                          </span>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="px-6 py-4 text-slate-400">{u.email}</td>
-                    <td className="px-6 py-4">
-                      <span
-                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold uppercase tracking-wider ${getRoleBadge(u.role)}`}
-                      >
-                        {u.role}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4">
-                      <span
-                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold uppercase tracking-wider ${getStatutBadge(u.status)}`}
-                      >
-                        {getStatutLabel(u.status)}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4">
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={() => openEdit(u)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-700 transition-colors"
-                        >
-                          <Pencil size={15} />
-                        </button>
-                        <button
-                          onClick={() => openDelete(u)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-400 hover:bg-red-500/10 transition-colors"
-                        >
-                          <Trash2 size={15} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
+              <select
+                aria-label="Filtrer par rôle"
+                value={filtreRole}
+                onChange={(e) => setFiltreRole(e.target.value)}
+                className="min-h-[44px] rounded-lg border border-[#2E3442] bg-[#0F1115] px-3.5 py-2 text-[14px] text-[#F4F4F5] cursor-pointer transition-colors focus:border-[#E06514] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]/40"
+              >
+                <option value="Tous" className="bg-[#0F1115] text-[#F4F4F5]">
+                  Tous les rôles
+                </option>
+                {ROLE_OPTIONS.map((r) => (
+                  <option key={r.value} value={r.value} className="bg-[#0F1115] text-[#F4F4F5]">
+                    {r.label}
+                  </option>
                 ))}
-                {filtered.length === 0 && (
-                  <tr>
-                    <td colSpan={5} className="px-6 py-12 text-center text-slate-500">
-                      Aucun utilisateur trouvé.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
+              </select>
+
+              <select
+                aria-label="Filtrer par statut"
+                value={filtreStatut}
+                onChange={(e) => setFiltreStatut(e.target.value)}
+                className="min-h-[44px] rounded-lg border border-[#2E3442] bg-[#0F1115] px-3.5 py-2 text-[14px] text-[#F4F4F5] cursor-pointer transition-colors focus:border-[#E06514] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]/40"
+              >
+                <option value="Tous" className="bg-[#0F1115] text-[#F4F4F5]">
+                  Tous les statuts
+                </option>
+                {STATUT_OPTIONS.map((s) => (
+                  <option key={s.value} value={s.value} className="bg-[#0F1115] text-[#F4F4F5]">
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-lg border border-[#2E3442] bg-[#0F1115] text-[13px] font-medium text-[#D4D4D8] hover:text-white hover:border-[#4B5563] cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+                >
+                  <X size={14} aria-hidden="true" />
+                  <span>Réinitialiser</span>
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={openAdd}
+              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-lg bg-[#C35100] text-white text-[14px] font-semibold hover:bg-[#9A3412] cursor-pointer transition-colors touch-manipulation shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514] focus-visible:ring-offset-2 focus-visible:ring-offset-[#161920]"
+            >
+              <Plus size={16} aria-hidden="true" />
+              <span>Ajouter un utilisateur</span>
+            </button>
           </div>
-          <Pagination meta={users.meta} links={users.links} />
+
+          {/* ── Tableau des utilisateurs ── */}
+          <div className="rounded-xl border border-[#262B36] bg-[#161920] overflow-hidden">
+            <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-4 border-b border-[#222732]">
+              <h2 className="text-[15px] font-semibold text-[#F4F4F5] flex items-center gap-2">
+                <ShieldCheck size={17} aria-hidden="true" className="text-[#FDBA74] shrink-0" />
+                <span>Comptes utilisateurs</span>
+                <span className="text-[13px] font-normal text-[#A1A1AA] tabular-nums">
+                  ({filtered.length})
+                </span>
+              </h2>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[#222732] bg-[#12151B]">
+                    <th
+                      scope="col"
+                      className="px-4 sm:px-6 py-3.5 text-[12px] font-semibold uppercase tracking-[0.04em] text-[#A1A1AA] whitespace-nowrap"
+                    >
+                      Utilisateur
+                    </th>
+                    <th
+                      scope="col"
+                      className="px-4 sm:px-6 py-3.5 text-[12px] font-semibold uppercase tracking-[0.04em] text-[#A1A1AA] whitespace-nowrap"
+                    >
+                      Adresse e-mail
+                    </th>
+                    <th
+                      scope="col"
+                      className="px-4 sm:px-6 py-3.5 text-[12px] font-semibold uppercase tracking-[0.04em] text-[#A1A1AA] whitespace-nowrap"
+                    >
+                      Rôle
+                    </th>
+                    <th
+                      scope="col"
+                      className="px-4 sm:px-6 py-3.5 text-[12px] font-semibold uppercase tracking-[0.04em] text-[#A1A1AA] whitespace-nowrap"
+                    >
+                      Statut
+                    </th>
+                    <th
+                      scope="col"
+                      className="px-4 sm:px-6 py-3.5 text-right text-[12px] font-semibold uppercase tracking-[0.04em] text-[#A1A1AA] whitespace-nowrap"
+                    >
+                      Actions
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#222732]">
+                  {filtered.map((u) => {
+                    const displayName = `${u.firstname || ''} ${u.lastname || ''}`.trim() || u.email
+                    const initials = `${u.firstname?.[0] ?? ''}${u.lastname?.[0] ?? ''}` || '?'
+                    return (
+                      <tr key={u.id} className="hover:bg-[#1E232E]/60 transition-colors">
+                        <td className="px-4 sm:px-6 py-3.5">
+                          <div className="flex items-center gap-3">
+                            <div
+                              aria-hidden="true"
+                              className="w-9 h-9 rounded-full bg-[#1E232E] border border-[#2E3442] flex items-center justify-center text-[#E4E4E7] text-[12px] font-semibold shrink-0 uppercase"
+                            >
+                              {initials}
+                            </div>
+                            <span className="text-[14px] font-medium text-[#F4F4F5] whitespace-nowrap">
+                              {displayName}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-4 sm:px-6 py-3.5 text-[13px] text-[#B5BCCB] whitespace-nowrap">
+                          {u.email}
+                        </td>
+                        <td className="px-4 sm:px-6 py-3.5 whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center px-2.5 py-1 rounded-md border text-[12px] font-medium ${getRoleBadgeClass(u.role)}`}
+                          >
+                            {ROLE_LABELS[u.role] ?? u.role}
+                          </span>
+                        </td>
+                        <td className="px-4 sm:px-6 py-3.5 whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center px-2.5 py-1 rounded-md border text-[12px] font-medium ${getStatutBadgeClass(u.status)}`}
+                          >
+                            {STATUT_LABELS[u.status] ?? u.status}
+                          </span>
+                        </td>
+                        <td className="px-4 sm:px-6 py-3.5 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openEdit(u)}
+                              aria-label={`Modifier ${displayName}`}
+                              className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] lg:min-w-[36px] lg:min-h-[36px] rounded-lg text-[#B5BCCB] hover:text-white hover:bg-[#1E232E] cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+                            >
+                              <Pencil size={15} aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openDelete(u)}
+                              aria-label={`Supprimer ${displayName}`}
+                              className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] lg:min-w-[36px] lg:min-h-[36px] rounded-lg text-[#B5BCCB] hover:text-[#FCA5A5] hover:bg-[#DC2626]/12 cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F87171]"
+                            >
+                              <Trash2 size={15} aria-hidden="true" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })}
+
+                  {filtered.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="px-6 py-12 text-center text-[14px] text-[#A1A1AA]">
+                        Aucun utilisateur ne correspond aux filtres sélectionnés.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <Pagination meta={users?.meta} links={users?.links} />
+          </div>
         </div>
 
-        {/* ── Modal Add/Edit ── */}
-        {(modal === 'add' || modal === 'edit') && (
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
-            <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200">
-              <form onSubmit={handleSave}>
-                <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-800/20">
-                  <h3 className="text-white font-bold text-lg">
-                    {modal === 'add' ? 'Nouvel utilisateur' : "Modifier l'utilisateur"}
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={closeModal}
-                    className="text-slate-400 hover:text-white transition-colors p-1 rounded-lg hover:bg-slate-800"
-                  >
-                    <X size={18} />
-                  </button>
-                </div>
-                <div className="p-6 space-y-5">
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <label className="text-[11px] text-slate-400 font-semibold uppercase tracking-wider">
-                        Prénom
-                      </label>
-                      <input
-                        value={data.firstname}
-                        onChange={(e) => setData('firstname', e.target.value)}
-                        placeholder="Ex: Jean"
-                        className="w-full mt-1.5 px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white focus:outline-none focus:border-primary transition-colors"
-                        required
-                      />
-                      {errors.firstname && (
-                        <span className="text-red-500 text-xs mt-1 block">{errors.firstname}</span>
-                      )}
-                    </div>
-                    <div>
-                      <label className="text-[11px] text-slate-400 font-semibold uppercase tracking-wider">
-                        Nom
-                      </label>
-                      <input
-                        value={data.lastname}
-                        onChange={(e) => setData('lastname', e.target.value)}
-                        placeholder="Ex: Dupont"
-                        className="w-full mt-1.5 px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white focus:outline-none focus:border-primary transition-colors"
-                        required
-                      />
-                      {errors.lastname && (
-                        <span className="text-red-500 text-xs mt-1 block">{errors.lastname}</span>
-                      )}
-                    </div>
-                  </div>
-                  <div>
-                    <label className="text-[11px] text-slate-400 font-semibold uppercase tracking-wider">
-                      Email
-                    </label>
-                    <input
-                      type="email"
-                      value={data.email}
-                      onChange={(e) => setData('email', e.target.value)}
-                      placeholder="jean.dupont@mdt.cd"
-                      className="w-full mt-1.5 px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white focus:outline-none focus:border-primary transition-colors"
-                      required
+        {/* ── Modale Ajout / Modification ── */}
+        <AdminModal
+          isOpen={modal === 'add' || modal === 'edit'}
+          onClose={closeModal}
+          title={modal === 'add' ? 'Nouvel utilisateur' : "Modifier l'utilisateur"}
+          subtitle={
+            modal === 'add'
+              ? 'Créez un accès nominatif et attribuez un rôle.'
+              : 'Mettez à jour les informations ou le statut du compte.'
+          }
+          size="md"
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={closeModal}
+                className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-lg border border-[#2E3442] bg-[#161920] text-[13px] font-medium text-[#D4D4D8] hover:border-[#4B5563] hover:text-white cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+              >
+                Annuler
+              </button>
+              <button
+                type="submit"
+                form={formId}
+                disabled={processing}
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-lg bg-[#C35100] text-white text-[13px] font-semibold hover:bg-[#9A3412] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514] focus-visible:ring-offset-2 focus-visible:ring-offset-[#12151B]"
+              >
+                {processing ? (
+                  <>
+                    <Loader2
+                      size={15}
+                      aria-hidden="true"
+                      className="animate-spin motion-reduce:animate-none"
                     />
-                    {errors.email && (
-                      <span className="text-red-500 text-xs mt-1 block">{errors.email}</span>
-                    )}
-                  </div>
-                  <div>
-                    <label className="text-[11px] text-slate-400 font-semibold uppercase tracking-wider">
-                      Mot de passe{' '}
-                      {modal === 'edit' && (
-                        <span className="text-slate-500 font-normal lowercase">
-                          (laisser vide pour ne pas modifier)
-                        </span>
-                      )}
-                    </label>
-                    <input
-                      type="password"
-                      value={data.password}
-                      onChange={(e) => setData('password', e.target.value)}
-                      placeholder="••••••••"
-                      className="w-full mt-1.5 px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white focus:outline-none focus:border-primary transition-colors"
-                      required={modal === 'add'}
-                      minLength={6}
-                    />
-                    {errors.password && (
-                      <span className="text-red-500 text-xs mt-1 block">{errors.password}</span>
-                    )}
-                  </div>
-                  <div className={modal === 'edit' ? 'grid grid-cols-2 gap-4' : 'block'}>
-                    <div>
-                      <label className="text-[11px] text-slate-400 font-semibold uppercase tracking-wider">
-                        Rôle
-                      </label>
-                      <select
-                        value={data.role}
-                        onChange={(e) => setData('role', e.target.value as Role)}
-                        className="w-full mt-1.5 px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-slate-200 focus:outline-none focus:border-primary transition-colors capitalize"
-                      >
-                        {ROLES.filter((r) => r !== 'Tous').map((r) => (
-                          <option key={r} value={r}>
-                            {r}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    {modal === 'edit' && (
-                      <div>
-                        <label className="text-[11px] text-slate-400 font-semibold uppercase tracking-wider">
-                          Statut
-                        </label>
-                        <select
-                          value={data.status}
-                          onChange={(e) => setData('status', e.target.value as Statut)}
-                          className="w-full mt-1.5 px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-slate-200 focus:outline-none focus:border-primary transition-colors"
-                        >
-                          {STATUTS.filter((s) => s.value !== 'Tous').map((s) => (
-                            <option key={s.value} value={s.value as Statut}>
-                              {s.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    )}
-                  </div>
-                </div>
-                <div className="flex justify-end gap-3 px-6 py-4 border-t border-slate-800 bg-slate-800/20">
-                  <button
-                    type="button"
-                    onClick={closeModal}
-                    className="px-5 py-2.5 rounded-xl text-sm font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition-colors"
+                    <span>Enregistrement…</span>
+                  </>
+                ) : (
+                  <>
+                    <Check size={15} aria-hidden="true" />
+                    <span>Enregistrer</span>
+                  </>
+                )}
+              </button>
+            </>
+          }
+        >
+          <form id={formId} onSubmit={handleSave} className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label
+                  htmlFor={`${uid}-firstname`}
+                  className="block text-[13px] font-medium text-[#D4D4D8] mb-1.5"
+                >
+                  Prénom
+                </label>
+                <input
+                  id={`${uid}-firstname`}
+                  name="firstname"
+                  type="text"
+                  autoComplete="given-name"
+                  value={data.firstname}
+                  onChange={(e) => setData('firstname', e.target.value)}
+                  aria-invalid={Boolean(errors.firstname)}
+                  aria-describedby={errors.firstname ? `${uid}-firstname-err` : undefined}
+                  placeholder="Ex. Jean…"
+                  className={getFieldClass(errors.firstname)}
+                  required
+                />
+                {errors.firstname && (
+                  <p
+                    id={`${uid}-firstname-err`}
+                    role="alert"
+                    className="mt-1.5 flex items-center gap-1.5 text-[12px] font-medium text-[#FCA5A5]"
                   >
-                    Annuler
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={processing}
-                    className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm bg-primary hover:bg-primary-dark text-white font-semibold transition-colors shadow-lg shadow-primary/20 disabled:opacity-50"
-                  >
-                    <Check size={16} /> {processing ? 'Enregistrement...' : 'Enregistrer'}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
+                    <AlertCircle size={13} aria-hidden="true" className="shrink-0" />
+                    <span>{errors.firstname}</span>
+                  </p>
+                )}
+              </div>
 
-        {/* ── Modal Delete ── */}
-        {modal === 'delete' && selected && (
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
-            <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md shadow-2xl p-6 space-y-5 animate-in zoom-in-95 duration-200">
-              <div className="w-14 h-14 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center mx-auto">
-                <Trash2 size={24} className="text-red-400" />
-              </div>
-              <div className="text-center">
-                <h3 className="text-white font-bold text-xl">Supprimer l'utilisateur</h3>
-                <p className="text-slate-400 text-sm mt-2 leading-relaxed">
-                  Êtes-vous sûr de vouloir supprimer{' '}
-                  <strong className="text-white">
-                    {selected.firstname} {selected.lastname}
-                  </strong>{' '}
-                  ?<br />
-                  Cette action est irréversible.
-                </p>
-              </div>
-              <div className="flex gap-3 pt-2">
-                <button
-                  onClick={closeModal}
-                  className="flex-1 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-sm font-semibold transition-colors"
+              <div>
+                <label
+                  htmlFor={`${uid}-lastname`}
+                  className="block text-[13px] font-medium text-[#D4D4D8] mb-1.5"
                 >
-                  Annuler
-                </button>
-                <button
-                  onClick={handleDelete}
-                  disabled={processing}
-                  className="flex-1 py-3 rounded-xl bg-red-500 hover:bg-red-600 text-white text-sm font-semibold transition-colors shadow-lg shadow-red-500/20 disabled:opacity-50"
-                >
-                  {processing ? 'Suppression...' : 'Oui, supprimer'}
-                </button>
+                  Nom
+                </label>
+                <input
+                  id={`${uid}-lastname`}
+                  name="lastname"
+                  type="text"
+                  autoComplete="family-name"
+                  value={data.lastname}
+                  onChange={(e) => setData('lastname', e.target.value)}
+                  aria-invalid={Boolean(errors.lastname)}
+                  aria-describedby={errors.lastname ? `${uid}-lastname-err` : undefined}
+                  placeholder="Ex. Kabanga…"
+                  className={getFieldClass(errors.lastname)}
+                  required
+                />
+                {errors.lastname && (
+                  <p
+                    id={`${uid}-lastname-err`}
+                    role="alert"
+                    className="mt-1.5 flex items-center gap-1.5 text-[12px] font-medium text-[#FCA5A5]"
+                  >
+                    <AlertCircle size={13} aria-hidden="true" className="shrink-0" />
+                    <span>{errors.lastname}</span>
+                  </p>
+                )}
               </div>
             </div>
-          </div>
-        )}
+
+            <div>
+              <label
+                htmlFor={`${uid}-email`}
+                className="block text-[13px] font-medium text-[#D4D4D8] mb-1.5"
+              >
+                Adresse e-mail
+              </label>
+              <input
+                id={`${uid}-email`}
+                name="email"
+                type="email"
+                autoComplete="email"
+                spellCheck={false}
+                value={data.email}
+                onChange={(e) => setData('email', e.target.value)}
+                aria-invalid={Boolean(errors.email)}
+                aria-describedby={errors.email ? `${uid}-email-err` : undefined}
+                placeholder="prenom.nom@philamdt.church…"
+                className={getFieldClass(errors.email)}
+                required
+              />
+              {errors.email && (
+                <p
+                  id={`${uid}-email-err`}
+                  role="alert"
+                  className="mt-1.5 flex items-center gap-1.5 text-[12px] font-medium text-[#FCA5A5]"
+                >
+                  <AlertCircle size={13} aria-hidden="true" className="shrink-0" />
+                  <span>{errors.email}</span>
+                </p>
+              )}
+            </div>
+
+            <div>
+              <div className="flex items-baseline justify-between gap-2 mb-1.5">
+                <label
+                  htmlFor={`${uid}-password`}
+                  className="block text-[13px] font-medium text-[#D4D4D8]"
+                >
+                  Mot de passe
+                </label>
+                {modal === 'edit' && (
+                  <span className="text-[12px] text-[#A1A1AA]">Laisser vide si inchangé</span>
+                )}
+              </div>
+              <div className="relative">
+                <input
+                  id={`${uid}-password`}
+                  name="password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  spellCheck={false}
+                  value={data.password}
+                  onChange={(e) => setData('password', e.target.value)}
+                  aria-invalid={Boolean(errors.password)}
+                  aria-describedby={errors.password ? `${uid}-password-err` : undefined}
+                  placeholder={
+                    modal === 'add' ? 'Minimum 8 caractères…' : 'Laisser vide si inchangé…'
+                  }
+                  className={`${getFieldClass(errors.password)} pr-12`}
+                  required={modal === 'add'}
+                  minLength={8}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label="Afficher le mot de passe"
+                  aria-pressed={showPassword}
+                  className="absolute right-0.5 top-1/2 -translate-y-1/2 inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-lg text-[#A1A1AA] hover:text-white cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514] focus-visible:ring-inset"
+                >
+                  {showPassword ? (
+                    <EyeOff size={17} aria-hidden="true" />
+                  ) : (
+                    <Eye size={17} aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+              {errors.password && (
+                <p
+                  id={`${uid}-password-err`}
+                  role="alert"
+                  className="mt-1.5 flex items-center gap-1.5 text-[12px] font-medium text-[#FCA5A5]"
+                >
+                  <AlertCircle size={13} aria-hidden="true" className="shrink-0" />
+                  <span>{errors.password}</span>
+                </p>
+              )}
+            </div>
+
+            <div className={modal === 'edit' ? 'grid grid-cols-1 sm:grid-cols-2 gap-4' : 'block'}>
+              <div>
+                <label
+                  htmlFor={`${uid}-role`}
+                  className="block text-[13px] font-medium text-[#D4D4D8] mb-1.5"
+                >
+                  Rôle
+                </label>
+                <select
+                  id={`${uid}-role`}
+                  name="role"
+                  value={data.role}
+                  onChange={(e) => setData('role', e.target.value as Role)}
+                  aria-invalid={Boolean(errors.role)}
+                  aria-describedby={errors.role ? `${uid}-role-err` : undefined}
+                  className={`${getFieldClass(errors.role)} cursor-pointer`}
+                >
+                  {ROLE_OPTIONS.map((r) => (
+                    <option key={r.value} value={r.value} className="bg-[#0F1115] text-[#F4F4F5]">
+                      {r.label}
+                    </option>
+                  ))}
+                </select>
+                {errors.role && (
+                  <p
+                    id={`${uid}-role-err`}
+                    role="alert"
+                    className="mt-1.5 flex items-center gap-1.5 text-[12px] font-medium text-[#FCA5A5]"
+                  >
+                    <AlertCircle size={13} aria-hidden="true" className="shrink-0" />
+                    <span>{errors.role}</span>
+                  </p>
+                )}
+              </div>
+
+              {modal === 'edit' && (
+                <div>
+                  <label
+                    htmlFor={`${uid}-status`}
+                    className="block text-[13px] font-medium text-[#D4D4D8] mb-1.5"
+                  >
+                    Statut du compte
+                  </label>
+                  <select
+                    id={`${uid}-status`}
+                    name="status"
+                    value={data.status}
+                    onChange={(e) => setData('status', e.target.value as Statut)}
+                    aria-invalid={Boolean(errors.status)}
+                    aria-describedby={errors.status ? `${uid}-status-err` : undefined}
+                    className={`${getFieldClass(errors.status)} cursor-pointer`}
+                  >
+                    {STATUT_OPTIONS.map((s) => (
+                      <option key={s.value} value={s.value} className="bg-[#0F1115] text-[#F4F4F5]">
+                        {s.label}
+                      </option>
+                    ))}
+                  </select>
+                  {errors.status && (
+                    <p
+                      id={`${uid}-status-err`}
+                      role="alert"
+                      className="mt-1.5 flex items-center gap-1.5 text-[12px] font-medium text-[#FCA5A5]"
+                    >
+                      <AlertCircle size={13} aria-hidden="true" className="shrink-0" />
+                      <span>{errors.status}</span>
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          </form>
+        </AdminModal>
+
+        {/* ── Modale Suppression ── */}
+        <AdminModal
+          isOpen={modal === 'delete' && Boolean(selected)}
+          onClose={closeModal}
+          title="Supprimer l'utilisateur"
+          size="sm"
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={closeModal}
+                className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-lg border border-[#2E3442] bg-[#161920] text-[13px] font-medium text-[#D4D4D8] hover:border-[#4B5563] hover:text-white cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                onClick={handleDelete}
+                disabled={processing}
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-lg bg-[#DC2626] text-white text-[13px] font-semibold hover:bg-[#B91C1C] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F87171]"
+              >
+                {processing ? 'Suppression…' : 'Supprimer définitivement'}
+              </button>
+            </>
+          }
+        >
+          {selected && (
+            <div className="space-y-3 text-[14px] text-[#D4D4D8] leading-relaxed">
+              <p>
+                Voulez-vous supprimer le compte de{' '}
+                <strong className="font-semibold text-[#F4F4F5]">
+                  {selected.firstname} {selected.lastname}
+                </strong>{' '}
+                ({selected.email}) ?
+              </p>
+              <p className="text-[13px] text-[#A1A1AA]">
+                Cette action est irréversible et révoque immédiatement l'accès à l'administration.
+              </p>
+            </div>
+          )}
+        </AdminModal>
       </AdminLayout>
     </>
   )

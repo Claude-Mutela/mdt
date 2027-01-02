@@ -1,24 +1,27 @@
-import { Head, useForm, router } from '@inertiajs/react'
-import { useState, useRef } from 'react'
+import { Head, router, useForm } from '@inertiajs/react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import AdminLayout from '../../layouts/admin'
+import AdminModal from '../../components/AdminModal'
 import Pagination from '../../components/Pagination'
 import CloudinaryImage from '../../components/CloudinaryImage'
+import { formatFrenchDate, sanitizeMediaUrl } from '~/utils/media'
 import {
-  Plus,
-  Trash2,
-  X,
-  Check,
-  Upload,
-  Search,
-  ImageIcon,
-  FolderOpen,
-  Tag,
+  AlertCircle,
   Calendar,
-  Pencil,
+  Check,
   Eye,
+  FolderOpen,
+  ImageIcon,
   Images,
   Loader2,
+  Pencil,
+  Plus,
+  Search,
+  Tag,
+  Trash2,
+  Upload,
+  X,
 } from 'lucide-react'
 
 interface CatGalery {
@@ -70,113 +73,119 @@ interface Props {
   }
 }
 
+const MAX_UPLOAD_BYTES = 35 * 1024 * 1024
+const ALLOWED_IMAGE_EXTS = ['jpg', 'jpeg', 'png', 'webp']
+
+function formatFileSize(bytes: number): string {
+  if (bytes === 0) return '0 o'
+  const k = 1024
+  const sizes = ['o', 'Ko', 'Mo', 'Go']
+  const i = Math.floor(Math.log(bytes) / Math.log(k))
+  return `${Number.parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`
+}
+
+function isAllowedImageFile(file: File): boolean {
+  const ext = file.name.split('.').pop()?.toLowerCase() ?? ''
+  return ALLOWED_IMAGE_EXTS.includes(ext)
+}
+
+function getFieldClass(hasError?: string): string {
+  return `w-full min-h-[44px] rounded-lg border px-3.5 py-2 text-[14px] text-[#F4F4F5] placeholder:text-[#8B93A7] bg-[#0F1115] transition-colors focus-visible:outline-none focus-visible:ring-2 ${
+    hasError
+      ? 'border-[#F87171] focus-visible:ring-[#F87171]/40'
+      : 'border-[#2E3442] focus:border-[#E06514] focus-visible:ring-[#E06514]/40'
+  }`
+}
+
+function getFirstMultiFileError(errors: Record<string, string | undefined>): string | undefined {
+  if (errors.files) return errors.files
+  if (errors.file) return errors.file
+  const indexedKey = Object.keys(errors).find((k) => k.startsWith('files.'))
+  return indexedKey ? errors[indexedKey] : undefined
+}
+
 export default function AdminGalerie({
   tab: currentTab,
-  galeries,
-  photos,
-  allGaleries,
-  categories,
+  galeries = [],
+  photos = [],
+  allGaleries = [],
+  categories = [],
   meta,
   filters,
 }: Props) {
-  // Navigation Tabs
+  const uid = useId()
+  const albumFormId = `${uid}-album-form`
+  const photoFormId = `${uid}-photo-form`
+
   const [activeTab, setActiveTab] = useState<'albums' | 'photos'>(currentTab || 'albums')
+  const [search, setSearch] = useState(filters?.search || '')
+  const [catFilter, setCatFilter] = useState(filters?.catId || 'all')
+  const [galeryFilter, setGaleryFilter] = useState(filters?.galeryId || 'all')
 
-  // Search and Filters States
-  const [search, setSearch] = useState(filters.search || '')
-  const [catFilter, setCatFilter] = useState(filters.catId || 'all')
-  const [galeryFilter, setGaleryFilter] = useState(filters.galeryId || 'all')
-
-  // Modals States
   const [albumModalOpen, setAlbumModalOpen] = useState(false)
   const [photoModalOpen, setPhotoModalOpen] = useState(false)
   const [catModalOpen, setCatModalOpen] = useState(false)
-  const [deleteModal, setDeleteModal] = useState<'album' | 'photo' | 'category' | null>(null)
+  const [deleteModal, setDeleteModal] = useState<'album' | 'photo' | null>(null)
 
-  // Selection for edit/delete
   const [selectedAlbum, setSelectedAlbum] = useState<Galery | null>(null)
   const [selectedPhoto, setSelectedPhoto] = useState<Photo | null>(null)
   const [selectedCat, setSelectedCat] = useState<CatGalery | null>(null)
-
-  // Lightbox Image Zoom
+  const [confirmDeleteCatId, setConfirmDeleteCatId] = useState<number | null>(null)
+  const [deletingCatId, setDeletingCatId] = useState<number | null>(null)
+  const [isDeleting, setIsDeleting] = useState(false)
   const [lightboxPhoto, setLightboxPhoto] = useState<Photo | null>(null)
 
-  // File preview references
   const fileInputRef = useRef<HTMLInputElement>(null)
   const coverInputRef = useRef<HTMLInputElement>(null)
-  const photoDateInputRef = useRef<HTMLInputElement>(null)
-  const [previewUrl, setPreviewUrl] = useState<string>('')
+  const debounceTimerRef = useRef<number | null>(null)
+  const latestFiltersRef = useRef({ activeTab, catFilter, galeryFilter })
+  latestFiltersRef.current = { activeTab, catFilter, galeryFilter }
 
-  // Multi-photos upload state
+  const [previewUrl, setPreviewUrl] = useState<string>('')
+  const previewBlobRef = useRef<string | null>(null)
+
   const [selectedPhotoFiles, setSelectedPhotoFiles] = useState<File[]>([])
   const [photoPreviews, setPhotoPreviews] = useState<
-    { id: string; url: string; name: string; size: string }[]
+    Array<{ id: string; url: string; name: string; size: string }>
   >([])
+  const photoPreviewUrlsRef = useRef<string[]>([])
   const [isDragging, setIsDragging] = useState(false)
 
-  function formatFileSize(bytes: number): string {
-    if (bytes === 0) return '0 o'
-    const k = 1024
-    const sizes = ['o', 'Ko', 'Mo', 'Go']
-    const i = Math.floor(Math.log(bytes) / Math.log(k))
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i]
-  }
+  const propSearch = filters?.search || ''
+  const propCatId = filters?.catId || 'all'
+  const propGaleryId = filters?.galeryId || 'all'
 
-  const MAX_UPLOAD_BYTES = 35 * 1024 * 1024
+  useEffect(() => {
+    if (currentTab) setActiveTab(currentTab)
+  }, [currentTab])
 
-  function handleAddPhotoFiles(newFilesList: FileList | File[]) {
-    const validImages = Array.from(newFilesList).filter((file) => file.type.startsWith('image/'))
-    if (validImages.length === 0) return
+  useEffect(() => {
+    setSearch(propSearch)
+    setCatFilter(propCatId)
+    setGaleryFilter(propGaleryId)
+  }, [propSearch, propCatId, propGaleryId])
 
-    const oversized = validImages.filter((f) => f.size > MAX_UPLOAD_BYTES)
-    if (oversized.length > 0) {
-      toast.error(
-        `Taille maximale dépassée (35 Mo max) : ${oversized.map((f) => f.name).join(', ')}`
-      )
+  useEffect(() => {
+    photoPreviewUrlsRef.current = photoPreviews.map((p) => p.url)
+  }, [photoPreviews])
+
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current !== null) window.clearTimeout(debounceTimerRef.current)
+      if (previewBlobRef.current) URL.revokeObjectURL(previewBlobRef.current)
+      photoPreviewUrlsRef.current.forEach((url) => URL.revokeObjectURL(url))
     }
+  }, [])
 
-    const newFiles = validImages.filter((f) => f.size <= MAX_UPLOAD_BYTES)
-    if (newFiles.length === 0) return
-
-    setSelectedPhotoFiles((prev) => {
-      const combined = [...prev, ...newFiles]
-      photoForm.setData('files', combined)
-      return combined
-    })
-
-    const newPreviews = newFiles.map((file) => ({
-      id: Math.random().toString(36).substring(2, 9),
-      url: URL.createObjectURL(file),
-      name: file.name,
-      size: formatFileSize(file.size),
-    }))
-
-    setPhotoPreviews((prev) => [...prev, ...newPreviews])
-  }
-
-  function handleRemovePhotoFile(index: number) {
-    const removedPreview = photoPreviews[index]
-    if (removedPreview) {
-      URL.revokeObjectURL(removedPreview.url)
+  function setManagedPreview(url: string, isBlob = false) {
+    if (previewBlobRef.current) {
+      URL.revokeObjectURL(previewBlobRef.current)
+      previewBlobRef.current = null
     }
-
-    setSelectedPhotoFiles((prev) => {
-      const updated = prev.filter((_, i) => i !== index)
-      photoForm.setData('files', updated)
-      return updated
-    })
-
-    setPhotoPreviews((prev) => prev.filter((_, i) => i !== index))
+    if (isBlob) previewBlobRef.current = url
+    setPreviewUrl(url)
   }
 
-  function handleClearAllPhotoFiles() {
-    photoPreviews.forEach((p) => URL.revokeObjectURL(p.url))
-    setSelectedPhotoFiles([])
-    setPhotoPreviews([])
-    photoForm.setData('files', [])
-  }
-
-  // Inertia Forms
   const albumForm = useForm({
     title: '',
     catGaleryId: categories.length > 0 ? categories[0].id : 0,
@@ -201,8 +210,31 @@ export default function AdminGalerie({
     name: '',
   })
 
-  // Trigger search or filter query
+  function cancelPendingSearch() {
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current)
+      debounceTimerRef.current = null
+    }
+  }
+
+  // Debounce sur la recherche (sans closure obsolète ni double requête au reset)
+  useEffect(() => {
+    if (search === propSearch) return
+    cancelPendingSearch()
+    debounceTimerRef.current = window.setTimeout(() => {
+      debounceTimerRef.current = null
+      const { activeTab: tab, catFilter: catId, galeryFilter: galeryId } = latestFiltersRef.current
+      router.get(
+        '/admin/galerie',
+        { tab, search, catId, galeryId, page: 1 },
+        { preserveState: true, preserveScroll: true, replace: true }
+      )
+    }, 300)
+    return () => cancelPendingSearch()
+  }, [search, propSearch])
+
   function applyFilters(newParams: Partial<typeof filters> & { page?: number }) {
+    cancelPendingSearch()
     const updated = {
       tab: activeTab,
       search,
@@ -210,49 +242,127 @@ export default function AdminGalerie({
       galeryId: galeryFilter,
       ...newParams,
     }
-
     router.get('/admin/galerie', updated, {
       preserveState: true,
+      preserveScroll: true,
       replace: true,
     })
   }
 
-  // Handle Tab Switch
   function switchTab(newTab: 'albums' | 'photos') {
+    cancelPendingSearch()
     setActiveTab(newTab)
-    applyFilters({
-      tab: newTab,
-      page: 1, // reset page to 1 on tab switch
-    })
+    applyFilters({ tab: newTab, page: 1 })
   }
 
-  // Search input bounce or enter triggers
-  const handleSearchKeyPress = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') {
-      applyFilters({ page: 1 })
-    }
-  }
-
-  // Clear all filters
   function clearFilters() {
+    cancelPendingSearch()
     setSearch('')
     setCatFilter('all')
     setGaleryFilter('all')
-    router.get('/admin/galerie', { tab: activeTab, page: 1 })
+    router.get(
+      '/admin/galerie',
+      { tab: activeTab, page: 1 },
+      { preserveState: true, preserveScroll: true, replace: true }
+    )
   }
 
-  // --- File Previews for Album / Single Edit ---
+  function handleAddPhotoFiles(newFilesList: FileList | File[]) {
+    const allIncoming = Array.from(newFilesList)
+    const invalidFormat = allIncoming.filter((f) => !isAllowedImageFile(f))
+    if (invalidFormat.length > 0) {
+      toast.error('Formats acceptés uniquement : JPG, PNG ou WEBP.')
+    }
+
+    const validImages = allIncoming.filter(isAllowedImageFile)
+    if (validImages.length === 0) return
+
+    const oversized = validImages.filter((f) => f.size > MAX_UPLOAD_BYTES)
+    if (oversized.length > 0) {
+      toast.error(
+        `Taille maximale dépassée (35 Mo max) : ${oversized.map((f) => f.name).join(', ')}`
+      )
+    }
+
+    const candidateFiles = validImages.filter((f) => f.size <= MAX_UPLOAD_BYTES)
+    if (candidateFiles.length === 0) return
+
+    let runningTotal = selectedPhotoFiles.reduce((acc, f) => acc + f.size, 0)
+    const acceptedFiles: File[] = []
+    let skippedForBatchLimit = 0
+
+    for (const file of candidateFiles) {
+      if (runningTotal + file.size > MAX_UPLOAD_BYTES) {
+        skippedForBatchLimit += 1
+        continue
+      }
+      runningTotal += file.size
+      acceptedFiles.push(file)
+    }
+
+    if (skippedForBatchLimit > 0) {
+      toast.error(
+        `Limite cumulée de 35 Mo par envoi atteinte : ${skippedForBatchLimit} photo${skippedForBatchLimit > 1 ? 's ignorées' : ' ignorée'}.`
+      )
+    }
+
+    if (acceptedFiles.length === 0) return
+
+    photoForm.clearErrors()
+
+    const combined = [...selectedPhotoFiles, ...acceptedFiles]
+    setSelectedPhotoFiles(combined)
+    photoForm.setData('files', combined)
+
+    const newPreviews = acceptedFiles.map((file) => ({
+      id: `${file.name}-${file.size}-${Math.random().toString(36).slice(2, 8)}`,
+      url: URL.createObjectURL(file),
+      name: file.name,
+      size: formatFileSize(file.size),
+    }))
+
+    setPhotoPreviews((prev) => [...prev, ...newPreviews])
+  }
+
+  function handleRemovePhotoFile(index: number) {
+    const removedPreview = photoPreviews[index]
+    if (removedPreview) URL.revokeObjectURL(removedPreview.url)
+
+    photoForm.clearErrors()
+    setSelectedPhotoFiles((prev) => {
+      const updated = prev.filter((_, i) => i !== index)
+      photoForm.setData('files', updated)
+      return updated
+    })
+
+    setPhotoPreviews((prev) => prev.filter((_, i) => i !== index))
+  }
+
+  function handleClearAllPhotoFiles() {
+    photoPreviews.forEach((p) => URL.revokeObjectURL(p.url))
+    photoForm.clearErrors()
+    setSelectedPhotoFiles([])
+    setPhotoPreviews([])
+    photoForm.setData('files', [])
+    if (fileInputRef.current) fileInputRef.current.value = ''
+  }
+
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>, type: 'album' | 'photo') {
     const file = e.target.files?.[0]
     if (!file) return
+    if (!isAllowedImageFile(file)) {
+      toast.error('Formats acceptés uniquement : JPG, PNG ou WEBP.')
+      e.target.value = ''
+      return
+    }
     if (file.size > MAX_UPLOAD_BYTES) {
       toast.error(
-        `Le fichier "${file.name}" (${formatFileSize(file.size)}) dépasse la taille maximale de 35 Mo.`
+        `Le fichier « ${file.name} » (${formatFileSize(file.size)}) dépasse la taille maximale de 35 Mo.`
       )
       e.target.value = ''
       return
     }
-    setPreviewUrl(URL.createObjectURL(file))
+    setManagedPreview(URL.createObjectURL(file), true)
     if (type === 'album') {
       albumForm.setData('file', file)
     } else {
@@ -260,157 +370,163 @@ export default function AdminGalerie({
     }
   }
 
-  // --- Album Operations ---
+  // --- Albums ---
+  function closeAlbumModal() {
+    setAlbumModalOpen(false)
+    setSelectedAlbum(null)
+    albumForm.clearErrors()
+    albumForm.reset()
+    setManagedPreview('')
+    if (coverInputRef.current) coverInputRef.current.value = ''
+  }
+
   function openCreateAlbum() {
     setSelectedAlbum(null)
-    albumForm.reset()
     albumForm.clearErrors()
-    // Default to first category if available
-    if (categories.length > 0) {
-      albumForm.setData('catGaleryId', categories[0].id)
-    }
-    setPreviewUrl('')
+    if (coverInputRef.current) coverInputRef.current.value = ''
+    albumForm.setData({
+      title: '',
+      catGaleryId: categories.length > 0 ? categories[0].id : 0,
+      file: null,
+    })
+    setManagedPreview('')
     setAlbumModalOpen(true)
   }
 
   function openEditAlbum(g: Galery) {
     setSelectedAlbum(g)
     albumForm.clearErrors()
+    if (coverInputRef.current) coverInputRef.current.value = ''
     albumForm.setData({
       title: g.title,
       catGaleryId: g.catGaleryId,
       file: null,
     })
-    setPreviewUrl(g.coverImg || '')
+    setManagedPreview(sanitizeMediaUrl(g.coverImg) || '')
     setAlbumModalOpen(true)
   }
 
   function submitAlbum(e: React.FormEvent) {
     e.preventDefault()
+    if (albumForm.processing || categories.length === 0) return
 
     if (selectedAlbum) {
-      // Edit
       albumForm.post(`/admin/galerie/albums/${selectedAlbum.id}?_method=PUT`, {
         forceFormData: true,
-        onSuccess: () => {
-          setAlbumModalOpen(false)
-          setSelectedAlbum(null)
-          albumForm.reset()
-        },
+        onSuccess: () => closeAlbumModal(),
       })
     } else {
-      // Create
       albumForm.post('/admin/galerie/albums', {
         forceFormData: true,
-        onSuccess: () => {
-          setAlbumModalOpen(false)
-          albumForm.reset()
-        },
+        onSuccess: () => closeAlbumModal(),
       })
     }
-  }
-
-  function openDeleteAlbum(g: Galery) {
-    setSelectedAlbum(g)
-    setDeleteModal('album')
   }
 
   function confirmDeleteAlbum() {
-    if (selectedAlbum) {
-      router.delete(`/admin/galerie/albums/${selectedAlbum.id}`, {
-        onSuccess: () => {
-          setDeleteModal(null)
-          setSelectedAlbum(null)
-        },
-      })
-    }
+    if (!selectedAlbum || isDeleting) return
+    setIsDeleting(true)
+    router.delete(`/admin/galerie/albums/${selectedAlbum.id}`, {
+      onSuccess: () => {
+        setDeleteModal(null)
+        setSelectedAlbum(null)
+      },
+      onFinish: () => setIsDeleting(false),
+    })
   }
 
-  // --- Photo (Image) Operations ---
+  // --- Photos ---
+  function closePhotoModal() {
+    setPhotoModalOpen(false)
+    setSelectedPhoto(null)
+    photoForm.clearErrors()
+    photoForm.reset()
+    setManagedPreview('')
+    handleClearAllPhotoFiles()
+  }
+
   function openCreatePhoto() {
     setSelectedPhoto(null)
-    photoForm.reset()
     photoForm.clearErrors()
-    if (allGaleries.length > 0) {
-      photoForm.setData('galeryId', allGaleries[0].id)
-    }
-    setPreviewUrl('')
     handleClearAllPhotoFiles()
+    photoForm.setData({
+      title: '',
+      galeryId: allGaleries.length > 0 ? allGaleries[0].id : 0,
+      date: '',
+      file: null,
+      files: [],
+    })
+    setManagedPreview('')
     setPhotoModalOpen(true)
   }
 
   function openEditPhoto(p: Photo) {
     setSelectedPhoto(p)
     photoForm.clearErrors()
+    handleClearAllPhotoFiles()
     photoForm.setData({
       title: p.title || '',
       galeryId: p.galeryId,
-      date: p.date || '',
+      date: p.date ? p.date.split('T')[0] : '',
       file: null,
       files: [],
     })
-    setPreviewUrl(p.url)
-    handleClearAllPhotoFiles()
+    setManagedPreview(sanitizeMediaUrl(p.url) || '')
     setPhotoModalOpen(true)
   }
 
   function submitPhoto(e: React.FormEvent) {
     e.preventDefault()
+    if (photoForm.processing) return
 
     if (selectedPhoto) {
-      // Edit
       photoForm.post(`/admin/galerie/photos/${selectedPhoto.id}?_method=PUT`, {
         forceFormData: true,
-        onSuccess: () => {
-          setPhotoModalOpen(false)
-          setSelectedPhoto(null)
-          photoForm.reset()
-          handleClearAllPhotoFiles()
-        },
+        onSuccess: () => closePhotoModal(),
       })
     } else {
-      // Create
       if (selectedPhotoFiles.length === 0) {
-        photoForm.setError('files' as any, 'Veuillez sélectionner au moins une image.')
+        photoForm.setError('files', 'Veuillez sélectionner au moins une image.')
         return
       }
-
       photoForm.post('/admin/galerie/photos', {
         forceFormData: true,
-        onSuccess: () => {
-          setPhotoModalOpen(false)
-          photoForm.reset()
-          handleClearAllPhotoFiles()
-        },
+        onSuccess: () => closePhotoModal(),
       })
     }
-  }
-
-  function openDeletePhoto(p: Photo) {
-    setSelectedPhoto(p)
-    setDeleteModal('photo')
   }
 
   function confirmDeletePhoto() {
-    if (selectedPhoto) {
-      router.delete(`/admin/galerie/photos/${selectedPhoto.id}`, {
-        onSuccess: () => {
-          setDeleteModal(null)
-          setSelectedPhoto(null)
-        },
-      })
-    }
+    if (!selectedPhoto || isDeleting) return
+    setIsDeleting(true)
+    router.delete(`/admin/galerie/photos/${selectedPhoto.id}`, {
+      onSuccess: () => {
+        setDeleteModal(null)
+        setSelectedPhoto(null)
+      },
+      onFinish: () => setIsDeleting(false),
+    })
   }
 
-  // --- Category Operations ---
+  // --- Catégories ---
+  function closeCatModal() {
+    setCatModalOpen(false)
+    setSelectedCat(null)
+    setConfirmDeleteCatId(null)
+    catForm.clearErrors()
+    catForm.reset()
+  }
+
   function openCatModal() {
     setSelectedCat(null)
+    setConfirmDeleteCatId(null)
     catForm.reset()
     catForm.clearErrors()
     setCatModalOpen(true)
   }
 
   function startEditCategory(c: CatGalery) {
+    setConfirmDeleteCatId(null)
     setSelectedCat(c)
     catForm.setData('name', c.name)
     catForm.clearErrors()
@@ -418,1143 +534,1243 @@ export default function AdminGalerie({
 
   function submitCategory(e: React.FormEvent) {
     e.preventDefault()
+    if (catForm.processing) return
 
     if (selectedCat) {
       catForm.put(`/admin/galerie/categories/${selectedCat.id}`, {
         onSuccess: () => {
           setSelectedCat(null)
           catForm.reset()
+          catForm.clearErrors()
         },
       })
     } else {
       catForm.post('/admin/galerie/categories', {
         onSuccess: () => {
           catForm.reset()
+          catForm.clearErrors()
         },
       })
     }
   }
 
-  function openDeleteCategory(c: CatGalery) {
-    setSelectedCat(c)
-    setDeleteModal('category')
-  }
-
-  function confirmDeleteCategory() {
-    if (selectedCat) {
-      router.delete(`/admin/galerie/categories/${selectedCat.id}`, {
-        onSuccess: () => {
-          setDeleteModal(null)
+  function confirmDeleteCategory(catId: number) {
+    if (deletingCatId !== null) return
+    setDeletingCatId(catId)
+    router.delete(`/admin/galerie/categories/${catId}`, {
+      onSuccess: () => {
+        if (selectedCat?.id === catId) {
           setSelectedCat(null)
           catForm.reset()
-        },
-      })
-    }
+          catForm.clearErrors()
+        }
+      },
+      onFinish: () => {
+        setDeletingCatId(null)
+        setConfirmDeleteCatId(null)
+      },
+    })
   }
+
+  const hasActiveFilters = Boolean(search || catFilter !== 'all' || galeryFilter !== 'all')
+  const multiFileErr = getFirstMultiFileError(
+    photoForm.errors as Record<string, string | undefined>
+  )
+  const albumFileErr = (albumForm.errors as Record<string, string | undefined>).file
+  const lightboxSafeUrl = sanitizeMediaUrl(lightboxPhoto?.url)
 
   return (
     <>
-      <Head title="Gestion de la Galerie — Admin Phila MDT" />
+      <Head title="Galerie — Admin Phila MDT" />
       <AdminLayout title="Gestion de la galerie">
-        {/* Double-Tab Header */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between border-b border-slate-800 pb-5 mb-6 gap-4">
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => switchTab('albums')}
-              className={`flex items-center gap-2 px-5 py-3 rounded-2xl text-sm font-black transition-all ${
-                activeTab === 'albums'
-                  ? 'bg-slate-900 text-white border border-slate-800 shadow-md shadow-black/20'
-                  : 'text-slate-400 hover:text-white'
-              }`}
+        <div className="space-y-6 [color-scheme:dark]">
+          {/* ── Barre onglets & actions principales ── */}
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-[#222732]">
+            <div
+              role="tablist"
+              aria-label="Vues de la galerie"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#262B36] bg-[#161920] p-1 self-start"
             >
-              <FolderOpen
-                size={18}
-                className={activeTab === 'albums' ? 'text-primary' : 'text-slate-500'}
-              />
-              <span>Albums ({allGaleries.length})</span>
-            </button>
-            <button
-              onClick={() => switchTab('photos')}
-              className={`flex items-center gap-2 px-5 py-3 rounded-2xl text-sm font-black transition-all ${
-                activeTab === 'photos'
-                  ? 'bg-slate-900 text-white border border-slate-800 shadow-md shadow-black/20'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <ImageIcon
-                size={18}
-                className={activeTab === 'photos' ? 'text-primary' : 'text-slate-500'}
-              />
-              <span>Photos</span>
-            </button>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              onClick={openCatModal}
-              className="flex items-center gap-2 border border-slate-800 hover:border-slate-700 bg-slate-950/20 text-slate-350 hover:text-white px-4 py-2.5 rounded-xl text-xs font-bold transition-all"
-            >
-              <Tag size={14} className="text-slate-500" />
-              <span>Catégories ({categories.length})</span>
-            </button>
-
-            {activeTab === 'albums' ? (
               <button
-                onClick={openCreateAlbum}
-                className="flex items-center gap-2 bg-primary hover:bg-primary-dark text-white px-5 py-2.5 rounded-xl text-xs font-black transition-all shadow-lg shadow-primary/20"
+                id={`${uid}-tab-albums`}
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'albums'}
+                aria-controls={`${uid}-panel-albums`}
+                onClick={() => switchTab('albums')}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                    e.preventDefault()
+                    switchTab('photos')
+                    document.getElementById(`${uid}-tab-photos`)?.focus()
+                  }
+                }}
+                className={`inline-flex items-center gap-2 min-h-[44px] sm:min-h-[40px] px-4 rounded-lg text-[13px] font-semibold cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514] ${
+                  activeTab === 'albums'
+                    ? 'bg-[#C35100] text-white'
+                    : 'text-[#B5BCCB] hover:text-white hover:bg-[#1E232E]'
+                }`}
               >
-                <Plus size={16} />
-                <span>Créer un album</span>
+                <FolderOpen size={15} aria-hidden="true" />
+                <span>Albums</span>
+                <span className="tabular-nums opacity-85">({allGaleries.length})</span>
               </button>
-            ) : (
+
               <button
-                onClick={openCreatePhoto}
-                disabled={allGaleries.length === 0}
-                className="flex items-center gap-2 bg-primary hover:bg-primary-dark text-white px-5 py-2.5 rounded-xl text-xs font-black transition-all shadow-lg shadow-primary/20 disabled:opacity-40 disabled:cursor-not-allowed"
+                id={`${uid}-tab-photos`}
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'photos'}
+                aria-controls={`${uid}-panel-photos`}
+                onClick={() => switchTab('photos')}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                    e.preventDefault()
+                    switchTab('albums')
+                    document.getElementById(`${uid}-tab-albums`)?.focus()
+                  }
+                }}
+                className={`inline-flex items-center gap-2 min-h-[44px] sm:min-h-[40px] px-4 rounded-lg text-[13px] font-semibold cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514] ${
+                  activeTab === 'photos'
+                    ? 'bg-[#C35100] text-white'
+                    : 'text-[#B5BCCB] hover:text-white hover:bg-[#1E232E]'
+                }`}
               >
-                <Plus size={16} />
-                <span>Ajouter une photo</span>
+                <ImageIcon size={15} aria-hidden="true" />
+                <span>Photos</span>
               </button>
-            )}
-          </div>
-        </div>
+            </div>
 
-        {/* Toolbar / Filters */}
-        <div className="bg-slate-900/50 border border-slate-850 rounded-2xl p-5 mb-6 flex flex-col md:flex-row gap-4 items-center">
-          {/* Search bar */}
-          <div className="relative w-full md:flex-1">
-            <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              onKeyDown={handleSearchKeyPress}
-              placeholder={
-                activeTab === 'albums'
-                  ? 'Rechercher un album par titre ou catégorie...'
-                  : 'Rechercher une photo par titre...'
-              }
-              className="w-full pl-11 pr-4 py-3 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white placeholder-slate-600 focus:outline-none focus:border-primary transition-colors font-semibold"
-            />
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={openCatModal}
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-lg border border-[#2E3442] bg-[#161920] text-[13px] font-medium text-[#D4D4D8] hover:text-white hover:border-[#4B5563] cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+              >
+                <Tag size={15} aria-hidden="true" />
+                <span>Catégories</span>
+                <span className="text-[#A1A1AA] tabular-nums">({categories.length})</span>
+              </button>
+
+              {activeTab === 'albums' ? (
+                <button
+                  type="button"
+                  onClick={openCreateAlbum}
+                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-lg bg-[#C35100] text-white text-[14px] font-semibold hover:bg-[#9A3412] cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+                >
+                  <Plus size={16} aria-hidden="true" />
+                  <span>Créer un album</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={openCreatePhoto}
+                  disabled={allGaleries.length === 0}
+                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-lg bg-[#C35100] text-white text-[14px] font-semibold hover:bg-[#9A3412] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+                >
+                  <Plus size={16} aria-hidden="true" />
+                  <span>Ajouter des photos</span>
+                </button>
+              )}
+            </div>
           </div>
 
-          {/* Category Filter */}
-          <div className="w-full md:w-52">
+          {/* ── Barre de filtres ── */}
+          <div className="rounded-xl border border-[#262B36] bg-[#161920] p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center gap-2.5">
+            <div className="relative flex-1 min-w-[220px]">
+              <Search
+                size={15}
+                aria-hidden="true"
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#8B93A7] pointer-events-none"
+              />
+              <input
+                id={`${uid}-search`}
+                type="search"
+                name="gallery-search"
+                autoComplete="off"
+                aria-label={
+                  activeTab === 'albums'
+                    ? 'Rechercher un album par titre ou catégorie'
+                    : 'Rechercher une photo par titre'
+                }
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={
+                  activeTab === 'albums'
+                    ? 'Rechercher un album par titre ou catégorie…'
+                    : 'Rechercher une photo par titre…'
+                }
+                className="w-full min-h-[44px] pl-10 pr-3.5 py-2 rounded-lg border border-[#2E3442] bg-[#0F1115] text-[14px] text-[#F4F4F5] placeholder:text-[#8B93A7] transition-colors focus:border-[#E06514] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]/40"
+              />
+            </div>
+
             <select
+              id={`${uid}-cat-filter`}
+              name="catFilter"
+              aria-label="Filtrer par catégorie d'album"
               value={catFilter}
               onChange={(e) => {
-                setCatFilter(e.target.value)
-                router.get(
-                  '/admin/galerie',
-                  {
-                    tab: activeTab,
-                    search,
-                    catId: e.target.value,
-                    galeryId: galeryFilter,
-                    page: 1,
-                  },
-                  { preserveState: true }
-                )
+                const next = e.target.value
+                setCatFilter(next)
+                applyFilters({ catId: next, page: 1 })
               }}
-              className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-xs text-slate-350 focus:outline-none focus:border-primary transition-colors font-bold uppercase tracking-wider"
+              className="min-h-[44px] min-w-[190px] rounded-lg border border-[#2E3442] bg-[#0F1115] px-3.5 py-2 text-[14px] text-[#F4F4F5] cursor-pointer transition-colors focus:border-[#E06514] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]/40"
             >
-              <option value="all">Toutes les catégories</option>
+              <option value="all" className="bg-[#0F1115] text-[#F4F4F5]">
+                Toutes les catégories
+              </option>
               {categories.map((c) => (
-                <option key={c.id} value={c.id}>
+                <option key={c.id} value={c.id} className="bg-[#0F1115] text-[#F4F4F5]">
                   {c.name}
                 </option>
               ))}
             </select>
-          </div>
 
-          {/* Album Filter (Only in Photos tab) */}
-          {activeTab === 'photos' && (
-            <div className="w-full md:w-52">
+            {activeTab === 'photos' && (
               <select
+                id={`${uid}-album-filter`}
+                name="galeryFilter"
+                aria-label="Filtrer par album"
                 value={galeryFilter}
                 onChange={(e) => {
-                  setGaleryFilter(e.target.value)
-                  router.get(
-                    '/admin/galerie',
-                    { tab: activeTab, search, catId: catFilter, galeryId: e.target.value, page: 1 },
-                    { preserveState: true }
-                  )
+                  const next = e.target.value
+                  setGaleryFilter(next)
+                  applyFilters({ galeryId: next, page: 1 })
                 }}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-xs text-slate-350 focus:outline-none focus:border-primary transition-colors font-bold uppercase tracking-wider"
+                className="min-h-[44px] min-w-[190px] rounded-lg border border-[#2E3442] bg-[#0F1115] px-3.5 py-2 text-[14px] text-[#F4F4F5] cursor-pointer transition-colors focus:border-[#E06514] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]/40"
               >
-                <option value="all">Tous les albums</option>
+                <option value="all" className="bg-[#0F1115] text-[#F4F4F5]">
+                  Tous les albums
+                </option>
                 {allGaleries.map((g) => (
-                  <option key={g.id} value={g.id}>
+                  <option key={g.id} value={g.id} className="bg-[#0F1115] text-[#F4F4F5]">
                     {g.title}
                   </option>
                 ))}
               </select>
-            </div>
-          )}
+            )}
 
-          {/* Action Buttons */}
-          <div className="flex gap-2 w-full md:w-auto shrink-0">
-            <button
-              onClick={() => applyFilters({ page: 1 })}
-              className="flex-1 md:flex-none justify-center px-5 py-3 rounded-xl text-xs font-black bg-slate-850 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 text-white transition-all"
-            >
-              Filtrer
-            </button>
-            {(search || catFilter !== 'all' || galeryFilter !== 'all') && (
+            {hasActiveFilters && (
               <button
+                type="button"
                 onClick={clearFilters}
-                className="px-4 py-3 rounded-xl text-xs font-bold text-slate-400 hover:text-white border border-slate-800 hover:bg-slate-850 transition-colors"
-                title="Réinitialiser les filtres"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-lg border border-[#2E3442] bg-[#0F1115] text-[13px] font-medium text-[#D4D4D8] hover:text-white hover:border-[#4B5563] cursor-pointer transition-colors touch-manipulation shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
               >
-                Réinitialiser
+                <X size={14} aria-hidden="true" />
+                <span>Réinitialiser</span>
               </button>
             )}
           </div>
-        </div>
 
-        {/* ── ALUBMS VIEW ────────────────────────────────────── */}
-        {activeTab === 'albums' && (
-          <>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 mb-8">
-              {galeries.map((g) => (
-                <div
-                  key={g.id}
-                  className="group bg-slate-900 border border-slate-800 hover:border-slate-700 rounded-2xl overflow-hidden transition-all hover:-translate-y-1 shadow-xl flex flex-col h-full"
-                >
-                  {/* Album Cover */}
-                  <div className="aspect-[4/3] bg-slate-950 flex items-center justify-center border-b border-slate-850 relative overflow-hidden shrink-0">
-                    {g.coverImg ? (
-                      <CloudinaryImage
-                        src={g.coverImg}
-                        width={400}
-                        height={300}
-                        alt={g.title}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                      />
-                    ) : (
-                      <div className="w-full h-full bg-gradient-to-br from-slate-900 to-slate-950 flex flex-col items-center justify-center text-slate-750">
-                        <FolderOpen size={48} className="opacity-10 mb-2" />
-                        <span className="text-[10px] uppercase font-bold tracking-widest opacity-20">
-                          Aucune couverture
-                        </span>
-                      </div>
-                    )}
-
-                    {/* Quick Category Tag overlay */}
-                    {g.catGalery && (
-                      <span className="absolute top-3 left-3 bg-black/60 backdrop-blur-md border border-slate-850 text-slate-300 text-[9px] font-black uppercase tracking-widest px-2.5 py-1 rounded-full shadow-lg">
-                        {g.catGalery.name}
-                      </span>
-                    )}
-
-                    {/* Photos Counter Tag overlay */}
-                    <span className="absolute bottom-3 right-3 bg-primary/95 text-white text-[9px] font-black uppercase tracking-widest px-2.5 py-1.5 rounded-lg shadow-lg">
-                      {g.imgNber} {g.imgNber > 1 ? 'Photos' : 'Photo'}
-                    </span>
-                  </div>
-
-                  {/* Album Info */}
-                  <div className="p-5 flex-1 flex flex-col justify-between">
-                    <div>
-                      <h4 className="text-white text-sm font-black line-clamp-2 mt-1 mb-2 leading-relaxed">
-                        {g.title}
-                      </h4>
-                      <p className="text-slate-500 text-[10px] font-bold">
-                        Créé le{' '}
-                        {new Date(g.createdAt).toLocaleDateString('fr-FR', {
-                          day: 'numeric',
-                          month: 'long',
-                          year: 'numeric',
-                        })}
-                      </p>
-                    </div>
-
-                    {/* Actions bar */}
-                    <div className="flex items-center gap-1.5 border-t border-slate-850/50 pt-4 mt-4 justify-end">
-                      <button
-                        onClick={() => openEditAlbum(g)}
-                        className="p-2 text-slate-400 hover:text-white bg-slate-850 hover:bg-slate-800 rounded-xl border border-slate-800 transition-colors"
-                        title="Modifier"
+          {/* ── VUE ALBUMS ── */}
+          {activeTab === 'albums' && (
+            <div role="tabpanel" id={`${uid}-panel-albums`} aria-labelledby={`${uid}-tab-albums`}>
+              {galeries.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[#2E3442] bg-[#161920] px-6 py-14 text-center flex flex-col items-center gap-2">
+                  <FolderOpen size={28} aria-hidden="true" className="text-[#8B93A7]" />
+                  <p className="text-[14px] font-medium text-[#F4F4F5]">Aucun album trouvé.</p>
+                  <p className="text-[13px] text-[#A1A1AA]">
+                    Ajustez vos filtres ou créez un premier album photo.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+                  {galeries.map((g) => {
+                    const safeCover = sanitizeMediaUrl(g.coverImg)
+                    return (
+                      <article
+                        key={g.id}
+                        className="rounded-xl border border-[#262B36] bg-[#161920] hover:border-[#3A4252] overflow-hidden flex flex-col h-full transition-colors"
                       >
-                        <Pencil size={14} />
-                      </button>
-                      <button
-                        onClick={() => openDeleteAlbum(g)}
-                        className="p-2 text-slate-400 hover:text-red-400 bg-red-500/5 hover:bg-red-500/10 rounded-xl border border-slate-800 hover:border-red-950/20 transition-colors"
-                        title="Supprimer"
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {galeries.length === 0 && (
-              <div className="flex flex-col items-center justify-center py-28 text-slate-650 bg-slate-900/10 border border-dashed border-slate-800 rounded-3xl">
-                <FolderOpen size={48} className="mb-4 opacity-20 text-primary" />
-                <p className="font-bold text-sm">Aucun album trouvé</p>
-                <p className="text-xs text-slate-500 mt-1">
-                  Essayez d'ajuster vos filtres ou créez votre premier album.
-                </p>
-              </div>
-            )}
-          </>
-        )}
-
-        {/* ── PHOTOS VIEW ────────────────────────────────────── */}
-        {activeTab === 'photos' && (
-          <>
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-5 mb-8">
-              {photos.map((p) => (
-                <div
-                  key={p.id}
-                  className="group bg-slate-900 border border-slate-800 hover:border-slate-700 rounded-2xl overflow-hidden transition-all hover:-translate-y-1 shadow-lg flex flex-col h-full"
-                >
-                  {/* Photo Container */}
-                  <div className="aspect-[4/3] bg-slate-950 relative overflow-hidden flex items-center justify-center shrink-0">
-                    <CloudinaryImage
-                      src={p.url}
-                      width={300}
-                      height={225}
-                      alt={p.title || 'Photo'}
-                      className="w-full h-full object-cover"
-                    />
-
-                    {/* Hover mask */}
-                    <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-center justify-center gap-2">
-                      <button
-                        onClick={() => setLightboxPhoto(p)}
-                        className="w-9 h-9 rounded-xl bg-slate-800 border border-slate-700 text-white flex items-center justify-center hover:bg-slate-700 transition-colors shadow-lg"
-                        title="Zoomer"
-                      >
-                        <Eye size={15} />
-                      </button>
-                      <button
-                        onClick={() => openEditPhoto(p)}
-                        className="w-9 h-9 rounded-xl bg-slate-800 border border-slate-700 text-white flex items-center justify-center hover:bg-slate-700 transition-colors shadow-lg"
-                        title="Modifier"
-                      >
-                        <Pencil size={15} />
-                      </button>
-                      <button
-                        onClick={() => openDeletePhoto(p)}
-                        className="w-9 h-9 rounded-xl bg-red-500/80 hover:bg-red-600 text-white flex items-center justify-center transition-colors shadow-lg"
-                        title="Supprimer"
-                      >
-                        <Trash2 size={15} />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Photo Info */}
-                  <div className="p-4 flex-1 flex flex-col justify-between">
-                    <div>
-                      <h4 className="text-white text-xs font-bold truncate">
-                        {p.title || 'Sans titre'}
-                      </h4>
-                      {p.galery && (
-                        <p className="text-slate-500 text-[10px] mt-1 font-semibold flex items-center gap-1.5 truncate">
-                          <FolderOpen size={10} className="text-slate-600" />
-                          <span>{p.galery.title}</span>
-                        </p>
-                      )}
-                    </div>
-                    {p.date && (
-                      <p className="text-slate-600 text-[9px] mt-2 font-bold flex items-center gap-1">
-                        <Calendar size={9} />
-                        <span>
-                          {new Date(p.date).toLocaleDateString('fr-FR', {
-                            day: 'numeric',
-                            month: 'short',
-                            year: 'numeric',
-                          })}
-                        </span>
-                      </p>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {photos.length === 0 && (
-              <div className="flex flex-col items-center justify-center py-28 text-slate-650 bg-slate-900/10 border border-dashed border-slate-800 rounded-3xl">
-                <ImageIcon size={48} className="mb-4 opacity-20 text-primary" />
-                <p className="font-bold text-sm">Aucune photo trouvée</p>
-                <p className="text-xs text-slate-500 mt-1">
-                  Vous pouvez ajouter des photos à vos albums existants.
-                </p>
-              </div>
-            )}
-          </>
-        )}
-
-        {/* Global Pagination */}
-        {meta.lastPage > 1 && (
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl mt-8 overflow-hidden shadow-xl">
-            <Pagination
-              meta={meta}
-              onPageChange={(page) => {
-                applyFilters({ page })
-              }}
-            />
-          </div>
-        )}
-
-        {/* ── MODAL : CREATE/EDIT ALBUM ────────────────────────── */}
-        {albumModalOpen && (
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-            <div className="bg-slate-900 border border-slate-700 rounded-3xl w-full max-w-md shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200">
-              <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-800/20">
-                <h3 className="text-white font-black text-sm uppercase tracking-wider">
-                  {selectedAlbum ? "Modifier l'album" : 'Créer un album'}
-                </h3>
-                <button
-                  onClick={() => setAlbumModalOpen(false)}
-                  className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition-colors"
-                >
-                  <X size={18} />
-                </button>
-              </div>
-
-              <form onSubmit={submitAlbum} className="p-6 space-y-4">
-                {/* Title */}
-                <div>
-                  <label className="text-[10px] text-slate-500 font-black uppercase tracking-wider mb-2 block">
-                    Titre de l'album
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={albumForm.data.title}
-                    onChange={(e) => albumForm.setData('title', e.target.value)}
-                    placeholder="Ex: Culte d'action de grâce"
-                    className={`w-full bg-slate-950 border rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-primary transition-colors ${
-                      albumForm.errors.title ? 'border-red-400' : 'border-slate-800'
-                    }`}
-                  />
-                  {albumForm.errors.title && (
-                    <p className="text-red-400 text-xs mt-1 font-semibold">
-                      {albumForm.errors.title}
-                    </p>
-                  )}
-                </div>
-
-                {/* Category Selection */}
-                <div>
-                  <label className="text-[10px] text-slate-500 font-black uppercase tracking-wider mb-2 block">
-                    Catégorie d'album
-                  </label>
-                  <select
-                    value={albumForm.data.catGaleryId}
-                    onChange={(e) => albumForm.setData('catGaleryId', Number(e.target.value))}
-                    className={`w-full bg-slate-950 border rounded-xl px-4 py-3 text-sm text-slate-300 focus:outline-none focus:border-primary transition-colors ${
-                      albumForm.errors.catGaleryId ? 'border-red-400' : 'border-slate-800'
-                    }`}
-                  >
-                    {categories.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                  {albumForm.errors.catGaleryId && (
-                    <p className="text-red-400 text-xs mt-1 font-semibold">
-                      {albumForm.errors.catGaleryId}
-                    </p>
-                  )}
-                </div>
-
-                {/* Image Cover File Upload */}
-                <div>
-                  <label className="text-[10px] text-slate-500 font-black uppercase tracking-wider mb-2 block">
-                    Image de couverture
-                  </label>
-                  <div
-                    onClick={() => coverInputRef.current?.click()}
-                    className={`relative border-2 border-dashed rounded-2xl p-6 cursor-pointer transition-all flex flex-col items-center justify-center gap-2 bg-slate-950/40 hover:bg-slate-950/70 group ${
-                      (albumForm.errors as any).file
-                        ? 'border-red-400'
-                        : 'border-slate-800 hover:border-primary'
-                    }`}
-                  >
-                    {previewUrl ? (
-                      <div className="relative w-full h-40 rounded-xl overflow-hidden shadow-lg border border-slate-800">
-                        {previewUrl.startsWith('blob:') || previewUrl.startsWith('data:') ? (
-                          <img
-                            src={previewUrl}
-                            alt="preview"
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <CloudinaryImage
-                            src={previewUrl}
-                            width={400}
-                            height={300}
-                            alt="Cover preview"
-                            className="w-full h-full object-cover"
-                          />
-                        )}
-                        <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                          <Plus size={24} className="text-white" />
-                        </div>
-                      </div>
-                    ) : (
-                      <>
-                        <Upload
-                          size={24}
-                          className="text-slate-500 group-hover:text-primary transition-colors"
-                        />
-                        <p className="text-slate-400 text-xs font-bold text-center">
-                          Cliquez pour choisir une couverture
-                        </p>
-                        <span className="text-[9px] text-slate-650 uppercase font-black tracking-widest">
-                          Max 35 Mo · JPG, PNG, WEBP
-                        </span>
-                      </>
-                    )}
-                    <input
-                      ref={coverInputRef}
-                      type="file"
-                      accept="image/*"
-                      onChange={(e) => handleFileChange(e, 'album')}
-                      className="hidden"
-                    />
-                  </div>
-                  {(albumForm.errors as any).file && (
-                    <p className="text-red-400 text-xs mt-1 font-semibold">
-                      {(albumForm.errors as any).file}
-                    </p>
-                  )}
-                </div>
-
-                {/* Footer Buttons */}
-                <div className="flex justify-end gap-3 pt-4 border-t border-slate-800/50 mt-6">
-                  <button
-                    type="button"
-                    onClick={() => setAlbumModalOpen(false)}
-                    className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-400 hover:text-white border border-slate-850 hover:bg-slate-850 transition-colors"
-                  >
-                    Annuler
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={albumForm.processing}
-                    className="flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs bg-primary hover:bg-primary-dark text-white font-black transition-all shadow-lg shadow-primary/20 disabled:opacity-50"
-                  >
-                    <Check size={14} />
-                    <span>{selectedAlbum ? 'Enregistrer' : 'Créer'}</span>
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
-
-        {/* ── MODAL : CREATE/EDIT PHOTO ────────────────────────── */}
-        {/* ── MODAL : CREATE/EDIT PHOTO (Single & Multi-upload) ── */}
-        {photoModalOpen && (
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-            <div
-              className={`bg-slate-900 border border-slate-700 rounded-3xl w-full shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200 ${
-                selectedPhoto ? 'max-w-md' : 'max-w-2xl'
-              }`}
-            >
-              <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-800/20">
-                <div className="flex items-center gap-2.5">
-                  <div className="p-1.5 rounded-lg bg-primary/10 text-primary border border-primary/20">
-                    <Images size={16} />
-                  </div>
-                  <div>
-                    <h3 className="text-white font-black text-sm uppercase tracking-wider">
-                      {selectedPhoto ? 'Modifier la photo' : 'Ajouter des photos à la galerie'}
-                    </h3>
-                    {!selectedPhoto && (
-                      <p className="text-[10px] text-slate-400 font-semibold">
-                        Sélection multiple disponible · Enregistrement groupé
-                      </p>
-                    )}
-                  </div>
-                </div>
-                <button
-                  onClick={() => {
-                    setPhotoModalOpen(false)
-                    handleClearAllPhotoFiles()
-                  }}
-                  className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition-colors"
-                >
-                  <X size={18} />
-                </button>
-              </div>
-
-              <form onSubmit={submitPhoto} className="p-6 space-y-5">
-                {/* Form fields Grid */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {/* Title (Optional) */}
-                  <div className="md:col-span-2">
-                    <label className="text-[10px] text-slate-500 font-black uppercase tracking-wider mb-2 flex items-center justify-between">
-                      <span>Titre / Légende (Optionnel)</span>
-                      {!selectedPhoto && (
-                        <span className="text-[9px] text-slate-400 font-medium lowercase">
-                          (appliqué à toutes les images)
-                        </span>
-                      )}
-                    </label>
-                    <input
-                      type="text"
-                      value={photoForm.data.title}
-                      onChange={(e) => photoForm.setData('title', e.target.value)}
-                      placeholder="Ex: Culte de louange et d'adoration"
-                      className={`w-full bg-slate-950 border rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-primary transition-colors ${
-                        photoForm.errors.title ? 'border-red-400' : 'border-slate-800'
-                      }`}
-                    />
-                    {photoForm.errors.title && (
-                      <p className="text-red-400 text-xs mt-1 font-semibold">
-                        {photoForm.errors.title}
-                      </p>
-                    )}
-                  </div>
-
-                  {/* Album & Category Selection */}
-                  <div>
-                    <label className="text-[10px] text-slate-500 font-black uppercase tracking-wider mb-2 block">
-                      Album de destination
-                    </label>
-                    <select
-                      value={photoForm.data.galeryId}
-                      onChange={(e) => photoForm.setData('galeryId', Number(e.target.value))}
-                      className={`w-full bg-slate-950 border rounded-xl px-4 py-3 text-sm text-slate-350 focus:outline-none focus:border-primary transition-colors ${
-                        photoForm.errors.galeryId ? 'border-red-400' : 'border-slate-800'
-                      }`}
-                    >
-                      {categories.map((cat) => {
-                        const catAlbums = allGaleries.filter((g) => g.catGaleryId === cat.id)
-                        if (catAlbums.length === 0) return null
-                        return (
-                          <optgroup key={cat.id} label={`📁 ${cat.name}`}>
-                            {catAlbums.map((g) => (
-                              <option key={g.id} value={g.id}>
-                                {g.title}
-                              </option>
-                            ))}
-                          </optgroup>
-                        )
-                      })}
-                      {allGaleries
-                        .filter((g) => !categories.some((c) => c.id === g.catGaleryId))
-                        .map((g) => (
-                          <option key={g.id} value={g.id}>
-                            {g.title}
-                          </option>
-                        ))}
-                    </select>
-                    {photoForm.errors.galeryId && (
-                      <p className="text-red-400 text-xs mt-1 font-semibold">
-                        {photoForm.errors.galeryId}
-                      </p>
-                    )}
-                  </div>
-
-                  {/* Date Input */}
-                  <div>
-                    <label className="text-[10px] text-slate-500 font-black uppercase tracking-wider mb-2 flex items-center justify-between">
-                      <span>Date de prise</span>
-                      {!selectedPhoto && (
-                        <span className="text-[9px] text-slate-400 font-medium lowercase">
-                          (optionnel)
-                        </span>
-                      )}
-                    </label>
-                    <div className="relative flex items-center group">
-                      <input
-                        ref={photoDateInputRef}
-                        type="date"
-                        value={photoForm.data.date}
-                        onChange={(e) => photoForm.setData('date', e.target.value)}
-                        onClick={(e) => {
-                          try {
-                            ;(e.target as HTMLInputElement).showPicker?.()
-                          } catch {}
-                        }}
-                        className={`w-full bg-slate-950 border rounded-xl pl-4 pr-11 py-3 text-sm text-white focus:outline-none focus:border-primary transition-colors cursor-pointer [color-scheme:dark] ${
-                          photoForm.errors.date ? 'border-red-400' : 'border-slate-800'
-                        }`}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          try {
-                            photoDateInputRef.current?.showPicker?.()
-                          } catch {
-                            photoDateInputRef.current?.focus()
-                          }
-                        }}
-                        className="absolute right-3 p-1 text-slate-400 hover:text-primary transition-colors rounded-lg hover:bg-slate-800/60"
-                        title="Ouvrir le calendrier"
-                      >
-                        <Calendar size={18} />
-                      </button>
-                    </div>
-                    {photoForm.errors.date && (
-                      <p className="text-red-400 text-xs mt-1 font-semibold">
-                        {photoForm.errors.date}
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                {/* ── Photo File Upload Zone ── */}
-                {selectedPhoto ? (
-                  /* Single File Edit View */
-                  <div>
-                    <label className="text-[10px] text-slate-500 font-black uppercase tracking-wider mb-2 block">
-                      Remplacer l'image
-                    </label>
-                    <div
-                      onClick={() => fileInputRef.current?.click()}
-                      className={`relative border-2 border-dashed rounded-2xl p-6 cursor-pointer transition-all flex flex-col items-center justify-center gap-2 bg-slate-950/40 hover:bg-slate-950/70 group ${
-                        (photoForm.errors as any).file
-                          ? 'border-red-400'
-                          : 'border-slate-800 hover:border-primary'
-                      }`}
-                    >
-                      {previewUrl ? (
-                        <div className="relative w-full h-44 rounded-xl overflow-hidden shadow-lg border border-slate-800">
-                          {previewUrl.startsWith('blob:') || previewUrl.startsWith('data:') ? (
-                            <img
-                              src={previewUrl}
-                              alt="preview"
+                        <div className="relative aspect-[4/3] bg-[#0F1115] border-b border-[#222732] flex items-center justify-center overflow-hidden shrink-0">
+                          {safeCover ? (
+                            <CloudinaryImage
+                              src={safeCover}
+                              width={400}
+                              height={300}
+                              alt={g.title}
                               className="w-full h-full object-cover"
                             />
                           ) : (
+                            <div className="flex flex-col items-center justify-center gap-1.5 text-[#8B93A7]">
+                              <FolderOpen size={30} aria-hidden="true" />
+                              <span className="text-[12px]">Aucune couverture</span>
+                            </div>
+                          )}
+
+                          {g.catGalery && (
+                            <span className="absolute top-3 left-3 px-2.5 py-1 rounded-md bg-[#0F1115]/90 border border-[#2E3442] text-[11px] font-semibold text-[#F4F4F5]">
+                              {g.catGalery.name}
+                            </span>
+                          )}
+
+                          <span className="absolute bottom-3 right-3 px-2.5 py-1 rounded-md bg-[#0F1115]/90 border border-[#2E3442] text-[12px] font-medium text-[#F4F4F5] tabular-nums">
+                            {g.imgNber} photo{g.imgNber > 1 ? 's' : ''}
+                          </span>
+                        </div>
+
+                        <div className="p-4 flex-1 flex flex-col justify-between gap-4">
+                          <div className="min-w-0">
+                            <h3
+                              className="text-[15px] font-semibold text-[#F4F4F5] leading-snug line-clamp-2"
+                              title={g.title}
+                            >
+                              {g.title}
+                            </h3>
+                            <p className="text-[12px] text-[#A1A1AA] mt-1.5 tabular-nums">
+                              Créé le {formatFrenchDate(g.createdAt, 'long') || '—'}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center justify-end gap-1 pt-3 border-t border-[#222732]">
+                            <button
+                              type="button"
+                              onClick={() => openEditAlbum(g)}
+                              aria-label={`Modifier l'album ${g.title}`}
+                              className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] lg:min-w-[36px] lg:min-h-[36px] rounded-lg text-[#B5BCCB] hover:text-white hover:bg-[#1E232E] cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+                            >
+                              <Pencil size={15} aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedAlbum(g)
+                                setDeleteModal('album')
+                              }}
+                              aria-label={`Supprimer l'album ${g.title}`}
+                              className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] lg:min-w-[36px] lg:min-h-[36px] rounded-lg text-[#B5BCCB] hover:text-[#FCA5A5] hover:bg-[#DC2626]/12 cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F87171]"
+                            >
+                              <Trash2 size={15} aria-hidden="true" />
+                            </button>
+                          </div>
+                        </div>
+                      </article>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ── VUE PHOTOS ── */}
+          {activeTab === 'photos' && (
+            <div role="tabpanel" id={`${uid}-panel-photos`} aria-labelledby={`${uid}-tab-photos`}>
+              {photos.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[#2E3442] bg-[#161920] px-6 py-14 text-center flex flex-col items-center gap-2">
+                  <ImageIcon size={28} aria-hidden="true" className="text-[#8B93A7]" />
+                  <p className="text-[14px] font-medium text-[#F4F4F5]">Aucune photo trouvée.</p>
+                  <p className="text-[13px] text-[#A1A1AA]">
+                    Ajoutez des photos à vos albums existants ou modifiez les filtres.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
+                  {photos.map((p) => {
+                    const safeUrl = sanitizeMediaUrl(p.url)
+                    const label = p.title || 'Photo sans titre'
+                    return (
+                      <article
+                        key={p.id}
+                        className="rounded-xl border border-[#262B36] bg-[#161920] hover:border-[#3A4252] overflow-hidden flex flex-col h-full transition-colors"
+                      >
+                        <button
+                          type="button"
+                          disabled={!safeUrl}
+                          onClick={() => safeUrl && setLightboxPhoto(p)}
+                          aria-label={`Agrandir ${label}`}
+                          className="group relative aspect-[4/3] w-full bg-[#0F1115] border-b border-[#222732] overflow-hidden flex items-center justify-center shrink-0 cursor-pointer disabled:cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#E06514]"
+                        >
+                          {safeUrl ? (
                             <CloudinaryImage
-                              src={previewUrl}
+                              src={safeUrl}
                               width={400}
                               height={300}
-                              alt="Photo preview"
+                              alt={label}
                               className="w-full h-full object-cover"
                             />
+                          ) : (
+                            <span className="text-[12px] text-[#8B93A7]">Image indisponible</span>
                           )}
-                          <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                            <Upload size={24} className="text-white" />
-                          </div>
-                        </div>
-                      ) : (
-                        <>
-                          <Upload
-                            size={24}
-                            className="text-slate-500 group-hover:text-primary transition-colors"
-                          />
-                          <p className="text-slate-400 text-xs font-bold text-center">
-                            Cliquez pour changer la photo
-                          </p>
-                          <span className="text-[9px] text-slate-500 uppercase font-black tracking-widest">
-                            Max 35 Mo · JPG, PNG, WEBP
-                          </span>
-                        </>
-                      )}
-                      <input
-                        ref={fileInputRef}
-                        type="file"
-                        accept="image/*"
-                        onChange={(e) => handleFileChange(e, 'photo')}
-                        className="hidden"
-                      />
-                    </div>
-                  </div>
-                ) : (
-                  /* Multi-file Dropzone & Previews for Create Mode */
-                  <div>
-                    <label className="text-[10px] text-slate-500 font-black uppercase tracking-wider mb-2 flex items-center justify-between">
-                      <span>Sélection des images (Plusieurs fichiers autorisés)</span>
-                      {selectedPhotoFiles.length > 0 && (
-                        <span className="text-[10px] font-bold text-primary">
-                          {selectedPhotoFiles.length} photo
-                          {selectedPhotoFiles.length > 1 ? 's' : ''} prêtes à être enregistrées
-                        </span>
-                      )}
-                    </label>
 
-                    {/* Drag and drop box */}
-                    {selectedPhotoFiles.length === 0 ? (
-                      <div
-                        onDragOver={(e) => {
-                          e.preventDefault()
-                          setIsDragging(true)
-                        }}
-                        onDragLeave={(e) => {
-                          e.preventDefault()
-                          setIsDragging(false)
-                        }}
-                        onDrop={(e) => {
-                          e.preventDefault()
-                          setIsDragging(false)
-                          if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-                            handleAddPhotoFiles(e.dataTransfer.files)
-                          }
-                        }}
-                        onClick={() => fileInputRef.current?.click()}
-                        className={`border-2 border-dashed rounded-2xl p-8 cursor-pointer transition-all flex flex-col items-center justify-center gap-3 text-center ${
-                          isDragging
-                            ? 'border-primary bg-primary/10 scale-[0.99]'
-                            : (photoForm.errors as any).files || (photoForm.errors as any).file
-                              ? 'border-red-400 bg-red-500/5'
-                              : 'border-slate-800 bg-slate-950/40 hover:bg-slate-950/70 hover:border-primary'
-                        }`}
-                      >
-                        <div className="w-14 h-14 rounded-2xl bg-slate-900 border border-slate-800 flex items-center justify-center text-primary group-hover:scale-110 transition-transform shadow-lg">
-                          <Images size={28} />
-                        </div>
-                        <div>
-                          <p className="text-white text-sm font-bold">
-                            Glissez-déposez vos photos ici ou{' '}
-                            <span className="text-primary underline">parcourez</span>
-                          </p>
-                          <p className="text-slate-500 text-xs mt-1">
-                            Vous pouvez sélectionner plusieurs photos (JPG, PNG, WebP — Max 35 Mo
-                            par envoi)
-                          </p>
-                        </div>
-                      </div>
-                    ) : (
-                      /* Multi-image preview grid with controls */
-                      <div className="space-y-3 bg-slate-950/50 border border-slate-800 rounded-2xl p-4">
-                        <div className="flex items-center justify-between border-b border-slate-850 pb-3">
-                          <div className="flex items-center gap-2">
-                            <span className="bg-primary/20 text-primary border border-primary/30 text-xs font-black px-2.5 py-1 rounded-lg">
-                              {selectedPhotoFiles.length} photo
-                              {selectedPhotoFiles.length > 1 ? 's' : ''}
+                          {safeUrl && (
+                            <span className="absolute bottom-2.5 left-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#0F1115]/90 border border-[#2E3442] text-[12px] font-medium text-[#F4F4F5] group-hover:border-[#C35100] group-hover:bg-[#C35100] transition-colors">
+                              <Eye size={12} aria-hidden="true" />
+                              <span>Agrandir</span>
                             </span>
-                            <span className="text-slate-400 text-xs">
-                              Total :{' '}
-                              {formatFileSize(
-                                selectedPhotoFiles.reduce((acc, f) => acc + f.size, 0)
-                              )}
-                            </span>
+                          )}
+                        </button>
+
+                        <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                          <div className="min-w-0 space-y-1">
+                            <h3
+                              className="text-[14px] font-semibold text-[#F4F4F5] truncate"
+                              title={label}
+                            >
+                              {p.title || 'Sans titre'}
+                            </h3>
+                            {p.galery && (
+                              <p className="text-[12px] text-[#A1A1AA] flex items-center gap-1.5 truncate">
+                                <FolderOpen size={12} aria-hidden="true" className="shrink-0" />
+                                <span className="truncate">{p.galery.title}</span>
+                              </p>
+                            )}
+                            {p.date && (
+                              <p className="text-[12px] text-[#A1A1AA] flex items-center gap-1.5 tabular-nums">
+                                <Calendar size={12} aria-hidden="true" className="shrink-0" />
+                                <span>{formatFrenchDate(p.date) || p.date}</span>
+                              </p>
+                            )}
                           </div>
-                          <div className="flex items-center gap-2">
+
+                          <div className="flex items-center justify-end gap-1 pt-2.5 border-t border-[#222732]">
                             <button
                               type="button"
-                              onClick={() => fileInputRef.current?.click()}
-                              className="flex items-center gap-1 text-xs font-bold text-primary hover:text-primary-light bg-primary/10 hover:bg-primary/20 px-3 py-1.5 rounded-lg transition-colors"
+                              onClick={() => openEditPhoto(p)}
+                              aria-label={`Modifier ${label}`}
+                              className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] lg:min-w-[36px] lg:min-h-[36px] rounded-lg text-[#B5BCCB] hover:text-white hover:bg-[#1E232E] cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
                             >
-                              <Plus size={14} />
-                              <span>Ajouter d'autres</span>
+                              <Pencil size={15} aria-hidden="true" />
                             </button>
                             <button
                               type="button"
-                              onClick={handleClearAllPhotoFiles}
-                              className="flex items-center gap-1 text-xs font-bold text-red-400 hover:text-red-300 bg-red-500/10 hover:bg-red-500/20 px-3 py-1.5 rounded-lg transition-colors"
-                              title="Tout effacer"
+                              onClick={() => {
+                                setSelectedPhoto(p)
+                                setDeleteModal('photo')
+                              }}
+                              aria-label={`Supprimer ${label}`}
+                              className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] lg:min-w-[36px] lg:min-h-[36px] rounded-lg text-[#B5BCCB] hover:text-[#FCA5A5] hover:bg-[#DC2626]/12 cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F87171]"
                             >
-                              <Trash2 size={13} />
-                              <span>Vider</span>
+                              <Trash2 size={15} aria-hidden="true" />
                             </button>
                           </div>
                         </div>
+                      </article>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
-                        {/* Thumbnails grid */}
-                        <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-3 max-h-60 overflow-y-auto custom-scrollbar pr-1">
-                          {photoPreviews.map((p, idx) => (
-                            <div
-                              key={p.id}
-                              className="group relative aspect-square bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-md"
-                            >
-                              <img
-                                src={p.url}
-                                alt={p.name}
-                                className="w-full h-full object-cover"
-                              />
-                              {/* Overlay info & remove button */}
-                              <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col justify-between p-1.5">
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation()
-                                    handleRemovePhotoFile(idx)
-                                  }}
-                                  className="self-end bg-red-500 hover:bg-red-600 text-white p-1 rounded-md shadow-md transition-transform active:scale-90"
-                                  title="Retirer cette photo"
-                                >
-                                  <X size={12} />
-                                </button>
-                                <p className="text-[9px] text-white font-medium truncate px-1">
-                                  {p.size}
-                                </p>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
+          {meta && meta.lastPage > 1 && (
+            <div className="rounded-xl border border-[#262B36] bg-[#161920] overflow-hidden [&>div]:border-t-0">
+              <Pagination meta={meta} onPageChange={(page) => applyFilters({ page })} />
+            </div>
+          )}
+        </div>
 
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      multiple
-                      accept="image/*"
-                      onChange={(e) => {
-                        if (e.target.files && e.target.files.length > 0) {
-                          handleAddPhotoFiles(e.target.files)
-                          // reset input value so re-selecting same files triggers change
-                          e.target.value = ''
-                        }
-                      }}
-                      className="hidden"
+        {/* ── Modale : Créer / Modifier Album ── */}
+        <AdminModal
+          isOpen={albumModalOpen}
+          onClose={() => !albumForm.processing && closeAlbumModal()}
+          title={selectedAlbum ? "Modifier l'album" : 'Créer un album'}
+          subtitle="Définissez le titre, la catégorie et la photo de couverture."
+          size="md"
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={closeAlbumModal}
+                className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-lg border border-[#2E3442] bg-[#161920] text-[13px] font-medium text-[#D4D4D8] hover:border-[#4B5563] hover:text-white cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+              >
+                Annuler
+              </button>
+              <button
+                type="submit"
+                form={albumFormId}
+                disabled={albumForm.processing || categories.length === 0}
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-lg bg-[#C35100] text-white text-[13px] font-semibold hover:bg-[#9A3412] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+              >
+                {albumForm.processing ? (
+                  <>
+                    <Loader2
+                      size={15}
+                      aria-hidden="true"
+                      className="animate-spin motion-reduce:animate-none"
                     />
-
-                    {((photoForm.errors as any).files || (photoForm.errors as any).file) && (
-                      <p className="text-red-400 text-xs mt-1.5 font-semibold">
-                        {(photoForm.errors as any).files || (photoForm.errors as any).file}
-                      </p>
-                    )}
-                  </div>
+                    <span>Enregistrement…</span>
+                  </>
+                ) : (
+                  <>
+                    <Check size={15} aria-hidden="true" />
+                    <span>{selectedAlbum ? 'Enregistrer' : 'Créer'}</span>
+                  </>
                 )}
+              </button>
+            </>
+          }
+        >
+          <form id={albumFormId} onSubmit={submitAlbum} className="space-y-4">
+            <div>
+              <label
+                htmlFor={`${uid}-album-title`}
+                className="block text-[13px] font-medium text-[#D4D4D8] mb-1.5"
+              >
+                Titre de l'album{' '}
+                <span aria-hidden="true" className="text-[#F87171]">
+                  *
+                </span>
+              </label>
+              <input
+                id={`${uid}-album-title`}
+                name="title"
+                type="text"
+                autoComplete="off"
+                required
+                minLength={3}
+                maxLength={300}
+                value={albumForm.data.title}
+                onChange={(e) => albumForm.setData('title', e.target.value)}
+                aria-invalid={Boolean(albumForm.errors.title)}
+                aria-describedby={albumForm.errors.title ? `${uid}-album-title-err` : undefined}
+                placeholder="Ex. Culte d'action de grâce…"
+                className={getFieldClass(albumForm.errors.title)}
+              />
+              {albumForm.errors.title && (
+                <p
+                  id={`${uid}-album-title-err`}
+                  role="alert"
+                  className="mt-1.5 flex items-center gap-1.5 text-[12px] font-medium text-[#FCA5A5]"
+                >
+                  <AlertCircle size={13} aria-hidden="true" className="shrink-0" />
+                  <span>{albumForm.errors.title}</span>
+                </p>
+              )}
+            </div>
 
-                {/* Footer Buttons */}
-                <div className="flex justify-between items-center pt-4 border-t border-slate-800/50 mt-6">
+            <div>
+              <label
+                htmlFor={`${uid}-album-cat`}
+                className="block text-[13px] font-medium text-[#D4D4D8] mb-1.5"
+              >
+                Catégorie d'album{' '}
+                <span aria-hidden="true" className="text-[#F87171]">
+                  *
+                </span>
+              </label>
+              <select
+                id={`${uid}-album-cat`}
+                name="catGaleryId"
+                value={albumForm.data.catGaleryId}
+                onChange={(e) => albumForm.setData('catGaleryId', Number(e.target.value))}
+                aria-invalid={Boolean(albumForm.errors.catGaleryId)}
+                aria-describedby={albumForm.errors.catGaleryId ? `${uid}-album-cat-err` : undefined}
+                className={`${getFieldClass(albumForm.errors.catGaleryId)} cursor-pointer`}
+              >
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id} className="bg-[#0F1115] text-[#F4F4F5]">
+                    {c.name}
+                  </option>
+                ))}
+                {categories.length === 0 && (
+                  <option value={0} disabled className="bg-[#0F1115] text-[#A1A1AA]">
+                    Aucune catégorie disponible
+                  </option>
+                )}
+              </select>
+              {albumForm.errors.catGaleryId && (
+                <p
+                  id={`${uid}-album-cat-err`}
+                  role="alert"
+                  className="mt-1.5 flex items-center gap-1.5 text-[12px] font-medium text-[#FCA5A5]"
+                >
+                  <AlertCircle size={13} aria-hidden="true" className="shrink-0" />
+                  <span>{albumForm.errors.catGaleryId}</span>
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span
+                  id={`${uid}-album-cover-label`}
+                  className="text-[13px] font-medium text-[#D4D4D8]"
+                >
+                  Image de couverture
+                </span>
+                {albumForm.data.file && (
                   <button
                     type="button"
                     onClick={() => {
-                      setPhotoModalOpen(false)
-                      handleClearAllPhotoFiles()
+                      albumForm.setData('file', null)
+                      setManagedPreview(sanitizeMediaUrl(selectedAlbum?.coverImg) || '')
+                      if (coverInputRef.current) coverInputRef.current.value = ''
                     }}
-                    className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-400 hover:text-white border border-slate-855 hover:bg-slate-850 transition-colors"
+                    className="inline-flex items-center min-h-[32px] px-2 -mr-2 rounded-md text-[12px] text-[#FCA5A5] hover:text-white cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
                   >
-                    Annuler
+                    Retirer la sélection
                   </button>
-
-                  <button
-                    type="submit"
-                    disabled={
-                      photoForm.processing || (!selectedPhoto && selectedPhotoFiles.length === 0)
-                    }
-                    className="flex items-center gap-2 px-6 py-3 rounded-xl text-xs bg-primary hover:bg-primary-dark text-white font-black transition-all shadow-lg shadow-primary/20 disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    {photoForm.processing ? (
-                      <>
-                        <Loader2 size={15} className="animate-spin" />
-                        <span>Téléversement en cours...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Check size={15} />
-                        <span>
-                          {selectedPhoto
-                            ? 'Enregistrer les modifications'
-                            : selectedPhotoFiles.length > 1
-                              ? `Enregistrer les ${selectedPhotoFiles.length} photos`
-                              : 'Enregistrer la photo'}
-                        </span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
-
-        {/* ── MODAL : MANAGE CATEGORIES (Inline CRUD) ─────────── */}
-        {catModalOpen && (
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-            <div className="bg-slate-900 border border-slate-700 rounded-3xl w-full max-w-lg shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200">
-              <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-800/20">
-                <h3 className="text-white font-black text-sm uppercase tracking-wider">
-                  Catégories d'albums
-                </h3>
-                <button
-                  onClick={() => setCatModalOpen(false)}
-                  className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition-colors"
-                >
-                  <X size={18} />
-                </button>
+                )}
               </div>
 
-              <div className="p-6 space-y-6">
-                {/* Form to Create/Edit inline */}
-                <form onSubmit={submitCategory} className="flex gap-2.5 items-start">
-                  <div className="flex-1">
-                    <input
-                      type="text"
-                      required
-                      value={catForm.data.name}
-                      onChange={(e) => catForm.setData('name', e.target.value)}
-                      placeholder={
-                        selectedCat ? 'Renommer la catégorie...' : 'Nom de la nouvelle catégorie...'
-                      }
-                      className={`w-full bg-slate-950 border rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-primary transition-colors ${
-                        catForm.errors.name ? 'border-red-400' : 'border-slate-800'
-                      }`}
-                    />
-                    {catForm.errors.name && (
-                      <p className="text-red-400 text-xs mt-1 font-semibold">
-                        {catForm.errors.name}
-                      </p>
+              <input
+                id={`${uid}-album-cover`}
+                ref={coverInputRef}
+                type="file"
+                accept=".jpg,.jpeg,.png,.webp"
+                onChange={(e) => handleFileChange(e, 'album')}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => coverInputRef.current?.click()}
+                aria-labelledby={`${uid}-album-cover-label`}
+                aria-describedby={albumFileErr ? `${uid}-album-file-err` : undefined}
+                className={`w-full rounded-xl border border-dashed p-4 flex flex-col items-center justify-center gap-2 text-center cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514] ${
+                  albumFileErr
+                    ? 'border-[#F87171] bg-[#DC2626]/10'
+                    : 'border-[#2E3442] bg-[#0F1115] hover:border-[#C35100]/70 hover:bg-[#12151B]'
+                }`}
+              >
+                {previewUrl ? (
+                  <div className="w-full h-40 rounded-lg overflow-hidden border border-[#2E3442]">
+                    {previewUrl.startsWith('blob:') || previewUrl.startsWith('data:') ? (
+                      <img
+                        src={previewUrl}
+                        alt="Aperçu de la couverture"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <CloudinaryImage
+                        src={previewUrl}
+                        width={400}
+                        height={300}
+                        alt="Aperçu de la couverture"
+                        className="w-full h-full object-cover"
+                      />
                     )}
                   </div>
-                  <button
-                    type="submit"
-                    disabled={catForm.processing}
-                    className="flex items-center justify-center gap-1.5 px-5 py-3 rounded-xl text-xs bg-primary hover:bg-primary-dark text-white font-black transition-all shadow-lg shadow-primary/20 disabled:opacity-50 shrink-0"
-                  >
-                    {selectedCat ? <Check size={14} /> : <Plus size={14} />}
-                    <span>{selectedCat ? 'Ok' : 'Créer'}</span>
-                  </button>
-                  {selectedCat && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedCat(null)
-                        catForm.reset()
-                      }}
-                      className="p-3 bg-slate-850 rounded-xl border border-slate-800 text-slate-400 hover:text-white transition-colors shrink-0"
-                    >
-                      <X size={14} />
-                    </button>
-                  )}
-                </form>
+                ) : (
+                  <>
+                    <Upload size={22} aria-hidden="true" className="text-[#FDBA74]" />
+                    <span className="text-[13px] font-medium text-[#F4F4F5]">
+                      Cliquez pour choisir une couverture
+                    </span>
+                    <span className="text-[12px] text-[#A1A1AA]">JPG, PNG ou WEBP · Max 35 Mo</span>
+                  </>
+                )}
+              </button>
+              {albumFileErr && (
+                <p
+                  id={`${uid}-album-file-err`}
+                  role="alert"
+                  className="flex items-center gap-1.5 text-[12px] font-medium text-[#FCA5A5]"
+                >
+                  <AlertCircle size={13} aria-hidden="true" className="shrink-0" />
+                  <span>{albumFileErr}</span>
+                </p>
+              )}
+            </div>
+          </form>
+        </AdminModal>
 
-                {/* Categories List */}
-                <div className="space-y-2 max-h-64 overflow-y-auto custom-scrollbar pr-1">
-                  {categories.map((cat) => (
-                    <div
-                      key={cat.id}
-                      className="flex items-center justify-between p-3 bg-slate-950/40 border border-slate-850 rounded-xl hover:border-slate-800 transition-colors"
-                    >
-                      <span className="text-slate-200 text-xs font-black flex items-center gap-2 uppercase tracking-wider">
-                        <Tag size={12} className="text-slate-500" />
-                        <span>{cat.name}</span>
+        {/* ── Modale : Créer / Modifier Photo(s) ── */}
+        <AdminModal
+          isOpen={photoModalOpen}
+          onClose={() => !photoForm.processing && closePhotoModal()}
+          title={selectedPhoto ? 'Modifier la photo' : 'Ajouter des photos'}
+          subtitle={
+            selectedPhoto
+              ? 'Modifiez la légende, la date ou remplacez le fichier.'
+              : 'Sélection multiple disponible pour un enregistrement groupé.'
+          }
+          size={selectedPhoto ? 'md' : 'lg'}
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={closePhotoModal}
+                className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-lg border border-[#2E3442] bg-[#161920] text-[13px] font-medium text-[#D4D4D8] hover:border-[#4B5563] hover:text-white cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+              >
+                Annuler
+              </button>
+              <button
+                type="submit"
+                form={photoFormId}
+                disabled={
+                  photoForm.processing || (!selectedPhoto && selectedPhotoFiles.length === 0)
+                }
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-lg bg-[#C35100] text-white text-[13px] font-semibold hover:bg-[#9A3412] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+              >
+                {photoForm.processing ? (
+                  <>
+                    <Loader2
+                      size={15}
+                      aria-hidden="true"
+                      className="animate-spin motion-reduce:animate-none"
+                    />
+                    <span>Téléversement…</span>
+                  </>
+                ) : (
+                  <>
+                    <Check size={15} aria-hidden="true" />
+                    <span>
+                      {selectedPhoto
+                        ? 'Enregistrer'
+                        : selectedPhotoFiles.length > 1
+                          ? `Enregistrer (${selectedPhotoFiles.length} photos)`
+                          : 'Enregistrer la photo'}
+                    </span>
+                  </>
+                )}
+              </button>
+            </>
+          }
+        >
+          <form id={photoFormId} onSubmit={submitPhoto} className="space-y-4">
+            <div>
+              <div className="flex items-baseline justify-between gap-2 mb-1.5">
+                <label
+                  htmlFor={`${uid}-photo-title`}
+                  className="block text-[13px] font-medium text-[#D4D4D8]"
+                >
+                  Titre / Légende
+                </label>
+                <span className="text-[12px] text-[#A1A1AA]">
+                  {selectedPhoto ? 'Optionnel' : 'Optionnel · appliqué au lot'}
+                </span>
+              </div>
+              <input
+                id={`${uid}-photo-title`}
+                name="title"
+                type="text"
+                autoComplete="off"
+                maxLength={300}
+                value={photoForm.data.title}
+                onChange={(e) => photoForm.setData('title', e.target.value)}
+                aria-invalid={Boolean(photoForm.errors.title)}
+                aria-describedby={photoForm.errors.title ? `${uid}-photo-title-err` : undefined}
+                placeholder="Ex. Culte de louange et d'adoration…"
+                className={getFieldClass(photoForm.errors.title)}
+              />
+              {photoForm.errors.title && (
+                <p
+                  id={`${uid}-photo-title-err`}
+                  role="alert"
+                  className="mt-1.5 text-[12px] font-medium text-[#FCA5A5]"
+                >
+                  {photoForm.errors.title}
+                </p>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label
+                  htmlFor={`${uid}-photo-album`}
+                  className="block text-[13px] font-medium text-[#D4D4D8] mb-1.5"
+                >
+                  Album de destination{' '}
+                  <span aria-hidden="true" className="text-[#F87171]">
+                    *
+                  </span>
+                </label>
+                <select
+                  id={`${uid}-photo-album`}
+                  name="galeryId"
+                  value={photoForm.data.galeryId}
+                  onChange={(e) => photoForm.setData('galeryId', Number(e.target.value))}
+                  aria-invalid={Boolean(photoForm.errors.galeryId)}
+                  aria-describedby={
+                    photoForm.errors.galeryId ? `${uid}-photo-album-err` : undefined
+                  }
+                  className={`${getFieldClass(photoForm.errors.galeryId)} cursor-pointer`}
+                >
+                  {categories.map((cat) => {
+                    const catAlbums = allGaleries.filter((g) => g.catGaleryId === cat.id)
+                    if (catAlbums.length === 0) return null
+                    return (
+                      <optgroup
+                        key={cat.id}
+                        label={cat.name}
+                        className="bg-[#0F1115] text-[#A1A1AA]"
+                      >
+                        {catAlbums.map((g) => (
+                          <option key={g.id} value={g.id} className="bg-[#0F1115] text-[#F4F4F5]">
+                            {g.title}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )
+                  })}
+                  {allGaleries
+                    .filter((g) => !categories.some((c) => c.id === g.catGaleryId))
+                    .map((g) => (
+                      <option key={g.id} value={g.id} className="bg-[#0F1115] text-[#F4F4F5]">
+                        {g.title}
+                      </option>
+                    ))}
+                </select>
+                {photoForm.errors.galeryId && (
+                  <p
+                    id={`${uid}-photo-album-err`}
+                    role="alert"
+                    className="mt-1.5 text-[12px] font-medium text-[#FCA5A5]"
+                  >
+                    {photoForm.errors.galeryId}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <div className="flex items-baseline justify-between gap-2 mb-1.5">
+                  <label
+                    htmlFor={`${uid}-photo-date`}
+                    className="block text-[13px] font-medium text-[#D4D4D8]"
+                  >
+                    Date de prise
+                  </label>
+                  <span className="text-[12px] text-[#A1A1AA]">Optionnel</span>
+                </div>
+                <input
+                  id={`${uid}-photo-date`}
+                  name="date"
+                  type="date"
+                  value={photoForm.data.date}
+                  onChange={(e) => photoForm.setData('date', e.target.value)}
+                  aria-invalid={Boolean(photoForm.errors.date)}
+                  aria-describedby={photoForm.errors.date ? `${uid}-photo-date-err` : undefined}
+                  className={`${getFieldClass(photoForm.errors.date)} cursor-pointer`}
+                />
+                {photoForm.errors.date && (
+                  <p
+                    id={`${uid}-photo-date-err`}
+                    role="alert"
+                    className="mt-1.5 text-[12px] font-medium text-[#FCA5A5]"
+                  >
+                    {photoForm.errors.date}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {selectedPhoto ? (
+              <div className="space-y-2">
+                <span
+                  id={`${uid}-photo-single-label`}
+                  className="block text-[13px] font-medium text-[#D4D4D8]"
+                >
+                  Remplacer l'image
+                </span>
+                <input
+                  id={`${uid}-photo-single-file`}
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".jpg,.jpeg,.png,.webp"
+                  onChange={(e) => handleFileChange(e, 'photo')}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  aria-labelledby={`${uid}-photo-single-label`}
+                  aria-describedby={multiFileErr ? `${uid}-photo-file-err` : undefined}
+                  className={`w-full rounded-xl border border-dashed p-4 flex flex-col items-center justify-center gap-2 text-center cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514] ${
+                    multiFileErr
+                      ? 'border-[#F87171] bg-[#DC2626]/10'
+                      : 'border-[#2E3442] bg-[#0F1115] hover:border-[#C35100]/70 hover:bg-[#12151B]'
+                  }`}
+                >
+                  {previewUrl ? (
+                    <div className="w-full h-44 rounded-lg overflow-hidden border border-[#2E3442]">
+                      {previewUrl.startsWith('blob:') || previewUrl.startsWith('data:') ? (
+                        <img
+                          src={previewUrl}
+                          alt="Aperçu de la photo"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <CloudinaryImage
+                          src={previewUrl}
+                          width={400}
+                          height={300}
+                          alt="Aperçu de la photo"
+                          className="w-full h-full object-cover"
+                        />
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      <Upload size={22} aria-hidden="true" className="text-[#FDBA74]" />
+                      <span className="text-[13px] font-medium text-[#F4F4F5]">
+                        Cliquez pour remplacer la photo
                       </span>
-                      <div className="flex items-center gap-1">
+                      <span className="text-[12px] text-[#A1A1AA]">
+                        JPG, PNG ou WEBP · Max 35 Mo
+                      </span>
+                    </>
+                  )}
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span
+                    id={`${uid}-photo-multi-label`}
+                    className="text-[13px] font-medium text-[#D4D4D8]"
+                  >
+                    Images à téléverser{' '}
+                    <span aria-hidden="true" className="text-[#F87171]">
+                      *
+                    </span>
+                  </span>
+                  {selectedPhotoFiles.length > 0 && (
+                    <span className="text-[12px] font-medium text-[#FDBA74] tabular-nums">
+                      {selectedPhotoFiles.length} photo{selectedPhotoFiles.length > 1 ? 's' : ''}{' '}
+                      prête{selectedPhotoFiles.length > 1 ? 's' : ''}
+                    </span>
+                  )}
+                </div>
+
+                <input
+                  id={`${uid}-photo-multi-file`}
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept=".jpg,.jpeg,.png,.webp"
+                  onChange={(e) => {
+                    if (e.target.files && e.target.files.length > 0) {
+                      handleAddPhotoFiles(e.target.files)
+                      e.target.value = ''
+                    }
+                  }}
+                  className="hidden"
+                />
+
+                {selectedPhotoFiles.length === 0 ? (
+                  <button
+                    type="button"
+                    onDragOver={(e) => {
+                      e.preventDefault()
+                      setIsDragging(true)
+                    }}
+                    onDragLeave={(e) => {
+                      e.preventDefault()
+                      setIsDragging(false)
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault()
+                      setIsDragging(false)
+                      if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                        handleAddPhotoFiles(e.dataTransfer.files)
+                      }
+                    }}
+                    onClick={() => fileInputRef.current?.click()}
+                    aria-labelledby={`${uid}-photo-multi-label`}
+                    aria-describedby={multiFileErr ? `${uid}-photo-file-err` : undefined}
+                    className={`w-full rounded-xl border border-dashed px-4 py-8 flex flex-col items-center justify-center gap-2.5 text-center cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514] ${
+                      isDragging
+                        ? 'border-[#C35100] bg-[#C35100]/10'
+                        : multiFileErr
+                          ? 'border-[#F87171] bg-[#DC2626]/10'
+                          : 'border-[#2E3442] bg-[#0F1115] hover:border-[#C35100]/70 hover:bg-[#12151B]'
+                    }`}
+                  >
+                    <Images size={26} aria-hidden="true" className="text-[#FDBA74]" />
+                    <span className="text-[14px] font-medium text-[#F4F4F5]">
+                      Glissez-déposez vos photos ou cliquez pour parcourir
+                    </span>
+                    <span className="text-[12px] text-[#A1A1AA]">
+                      Sélection multiple · JPG, PNG ou WEBP · Max 35 Mo par envoi
+                    </span>
+                  </button>
+                ) : (
+                  <div className="space-y-3 rounded-xl border border-[#262B36] bg-[#0F1115] p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#222732]">
+                      <div className="flex items-center gap-2 text-[12px] text-[#A1A1AA] tabular-nums">
+                        <span className="px-2 py-0.5 rounded-md border border-[#C35100]/40 bg-[#C35100]/12 text-[#FDBA74] font-semibold">
+                          {selectedPhotoFiles.length} photo
+                          {selectedPhotoFiles.length > 1 ? 's' : ''}
+                        </span>
+                        <span>
+                          Total :{' '}
+                          {formatFileSize(selectedPhotoFiles.reduce((acc, f) => acc + f.size, 0))}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2">
                         <button
-                          onClick={() => startEditCategory(cat)}
-                          className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors"
-                          title="Modifier"
+                          type="button"
+                          onClick={() => fileInputRef.current?.click()}
+                          className="inline-flex items-center gap-1 min-h-[44px] sm:min-h-[36px] px-3 rounded-lg border border-[#2E3442] bg-[#161920] text-[12px] font-medium text-[#F4F4F5] hover:border-[#C35100] cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
                         >
-                          <Pencil size={12} />
+                          <Plus size={13} aria-hidden="true" />
+                          <span>Ajouter</span>
                         </button>
                         <button
-                          onClick={() => openDeleteCategory(cat)}
-                          className="p-1.5 text-slate-400 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors"
-                          title="Supprimer"
+                          type="button"
+                          onClick={handleClearAllPhotoFiles}
+                          className="inline-flex items-center gap-1 min-h-[44px] sm:min-h-[36px] px-3 rounded-lg border border-[#DC2626]/35 bg-[#DC2626]/10 text-[12px] font-medium text-[#FCA5A5] hover:bg-[#DC2626]/20 cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F87171]"
                         >
-                          <Trash2 size={12} />
+                          <Trash2 size={13} aria-hidden="true" />
+                          <span>Tout retirer</span>
                         </button>
                       </div>
                     </div>
-                  ))}
 
-                  {categories.length === 0 && (
-                    <p className="text-slate-500 text-xs text-center py-4">
-                      Aucune catégorie pour l'instant.
-                    </p>
+                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5 max-h-56 overflow-y-auto pr-0.5">
+                      {photoPreviews.map((p, idx) => (
+                        <div
+                          key={p.id}
+                          className="relative aspect-square rounded-lg border border-[#2E3442] bg-[#161920] overflow-hidden"
+                        >
+                          <img src={p.url} alt={p.name} className="w-full h-full object-cover" />
+                          <button
+                            type="button"
+                            onClick={() => handleRemovePhotoFile(idx)}
+                            aria-label={`Retirer ${p.name}`}
+                            className="absolute top-1.5 right-1.5 inline-flex items-center justify-center w-7 h-7 rounded-md bg-[#0F1115]/90 border border-[#2E3442] text-[#F4F4F5] hover:bg-[#DC2626] hover:border-[#DC2626] cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F87171]"
+                          >
+                            <X size={13} aria-hidden="true" />
+                          </button>
+                          <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-[#0F1115]/85 text-[10px] text-[#E4E4E7] tabular-nums">
+                            {p.size}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {multiFileErr && (
+              <p
+                id={`${uid}-photo-file-err`}
+                role="alert"
+                className="flex items-center gap-1.5 text-[12px] font-medium text-[#FCA5A5]"
+              >
+                <AlertCircle size={13} aria-hidden="true" className="shrink-0" />
+                <span>{multiFileErr}</span>
+              </p>
+            )}
+          </form>
+        </AdminModal>
+
+        {/* ── Modale : Catégories d'albums (avec confirmation inline sans double modale) ── */}
+        <AdminModal
+          isOpen={catModalOpen}
+          onClose={() => !catForm.processing && deletingCatId === null && closeCatModal()}
+          title="Catégories d'albums"
+          subtitle="Ajoutez, renommez ou supprimez les catégories de la galerie."
+          size="sm"
+        >
+          <div className="space-y-5">
+            <form onSubmit={submitCategory} className="space-y-1.5">
+              <div className="flex items-start gap-2">
+                <div className="flex-1 min-w-0">
+                  <label htmlFor={`${uid}-cat-name`} className="sr-only">
+                    Nom de la catégorie
+                  </label>
+                  <input
+                    id={`${uid}-cat-name`}
+                    name="categoryName"
+                    type="text"
+                    autoComplete="off"
+                    required
+                    minLength={3}
+                    maxLength={150}
+                    value={catForm.data.name}
+                    onChange={(e) => catForm.setData('name', e.target.value)}
+                    aria-invalid={Boolean(catForm.errors.name)}
+                    aria-describedby={catForm.errors.name ? `${uid}-cat-name-err` : undefined}
+                    placeholder={selectedCat ? 'Renommer la catégorie…' : 'Nouvelle catégorie…'}
+                    className={getFieldClass(catForm.errors.name)}
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={catForm.processing}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-lg bg-[#C35100] text-white text-[13px] font-semibold hover:bg-[#9A3412] disabled:opacity-50 cursor-pointer transition-colors touch-manipulation shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+                >
+                  {selectedCat ? (
+                    <>
+                      <Check size={15} aria-hidden="true" />
+                      <span>Valider</span>
+                    </>
+                  ) : (
+                    <>
+                      <Plus size={15} aria-hidden="true" />
+                      <span>Créer</span>
+                    </>
+                  )}
+                </button>
+                {selectedCat && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedCat(null)
+                      catForm.reset()
+                      catForm.clearErrors()
+                    }}
+                    aria-label="Annuler la modification de catégorie"
+                    className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-lg border border-[#2E3442] text-[#A1A1AA] hover:text-white hover:bg-[#1E232E] cursor-pointer transition-colors touch-manipulation shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+                  >
+                    <X size={16} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+              {catForm.errors.name && (
+                <p
+                  id={`${uid}-cat-name-err`}
+                  role="alert"
+                  className="text-[12px] font-medium text-[#FCA5A5]"
+                >
+                  {catForm.errors.name}
+                </p>
+              )}
+            </form>
+
+            <div className="space-y-2 max-h-64 overflow-y-auto pr-0.5">
+              {categories.map((cat) => (
+                <div
+                  key={cat.id}
+                  className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg border border-[#262B36] bg-[#0F1115]"
+                >
+                  <span className="text-[14px] font-medium text-[#F4F4F5] flex items-center gap-2 min-w-0 truncate">
+                    <Tag size={13} aria-hidden="true" className="text-[#8B93A7] shrink-0" />
+                    <span className="truncate">{cat.name}</span>
+                  </span>
+
+                  {confirmDeleteCatId === cat.id ? (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => confirmDeleteCategory(cat.id)}
+                        disabled={deletingCatId === cat.id}
+                        className="inline-flex items-center justify-center min-h-[44px] lg:min-h-[36px] px-3 rounded-md bg-[#DC2626] text-white text-[12px] font-semibold hover:bg-[#B91C1C] disabled:opacity-50 cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F87171]"
+                      >
+                        {deletingCatId === cat.id ? 'Suppression…' : 'Confirmer'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteCatId(null)}
+                        disabled={deletingCatId === cat.id}
+                        className="inline-flex items-center justify-center min-h-[44px] lg:min-h-[36px] px-3 rounded-md border border-[#2E3442] text-[#D4D4D8] text-[12px] font-medium hover:text-white cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+                      >
+                        Annuler
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => startEditCategory(cat)}
+                        aria-label={`Renommer la catégorie ${cat.name}`}
+                        className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] lg:min-w-[36px] lg:min-h-[36px] rounded-lg text-[#B5BCCB] hover:text-white hover:bg-[#1E232E] cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+                      >
+                        <Pencil size={14} aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteCatId(cat.id)}
+                        aria-label={`Supprimer la catégorie ${cat.name}`}
+                        className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] lg:min-w-[36px] lg:min-h-[36px] rounded-lg text-[#B5BCCB] hover:text-[#FCA5A5] hover:bg-[#DC2626]/12 cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F87171]"
+                      >
+                        <Trash2 size={14} aria-hidden="true" />
+                      </button>
+                    </div>
                   )}
                 </div>
-              </div>
-            </div>
-          </div>
-        )}
+              ))}
 
-        {/* ── LIGHTBOX : ZOOM IMAGE ───────────────────────────── */}
-        {lightboxPhoto && (
-          <div
-            onClick={() => setLightboxPhoto(null)}
-            className="fixed inset-0 bg-black/95 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-in fade-in duration-200"
-          >
-            <button
-              onClick={() => setLightboxPhoto(null)}
-              className="absolute top-6 right-6 text-slate-400 hover:text-white bg-slate-900 border border-slate-850 p-3 rounded-2xl shadow-xl transition-all"
-            >
-              <X size={20} />
-            </button>
-            <div className="relative max-w-4xl max-h-[85vh] w-full flex flex-col items-center justify-center">
-              <CloudinaryImage
-                src={lightboxPhoto.url}
-                width={1600}
-                alt={lightboxPhoto.title || ''}
-                className="max-w-full max-h-[80vh] w-auto object-contain rounded-2xl shadow-2xl border border-slate-900 animate-in zoom-in-95 duration-200"
-              />
-              {lightboxPhoto.title && (
-                <p className="text-white text-sm font-black text-center mt-4 bg-slate-900/60 backdrop-blur-md px-5 py-2.5 rounded-xl border border-slate-800 max-w-lg truncate">
-                  {lightboxPhoto.title}
+              {categories.length === 0 && (
+                <p className="text-[13px] text-[#A1A1AA] text-center py-4">
+                  Aucune catégorie enregistrée.
                 </p>
               )}
             </div>
           </div>
-        )}
+        </AdminModal>
 
-        {/* ── MODALS : DELETE CONFIRMATION ────────────────────── */}
-        {deleteModal && (
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-            <div className="bg-slate-900 border border-slate-700 rounded-3xl w-full max-w-md shadow-2xl p-6 space-y-4 animate-in fade-in zoom-in-95 duration-200">
-              <div className="w-12 h-12 rounded-2xl bg-red-500/10 border border-red-500/20 flex items-center justify-center mx-auto">
-                <Trash2 size={20} className="text-red-400" />
-              </div>
-              <div className="text-center">
-                <h3 className="text-white font-black text-sm uppercase tracking-wider">
-                  {deleteModal === 'album'
-                    ? "Supprimer l'album"
-                    : deleteModal === 'photo'
-                      ? 'Supprimer la photo'
-                      : 'Supprimer la catégorie'}
-                </h3>
-                <p className="text-slate-400 text-xs mt-2 leading-relaxed">
-                  {deleteModal === 'album' && selectedAlbum ? (
-                    <>
-                      Êtes-vous sûr de vouloir supprimer l'album{' '}
-                      <strong className="text-white">{selectedAlbum.title}</strong> ?
-                      <br />
-                      <span className="text-red-400 font-bold block mt-2">
-                        ⚠️ Cette action supprimera également toutes les photos contenues dans cet
-                        album physiquement sur Cloudinary.
-                      </span>
-                    </>
-                  ) : deleteModal === 'photo' && selectedPhoto ? (
-                    <>
-                      Voulez-vous supprimer cette photo ? Elle sera détruite définitivement de votre
-                      stockage Cloudinary.
-                    </>
-                  ) : (
-                    selectedCat && (
-                      <>
-                        Voulez-vous supprimer la catégorie d'album{' '}
-                        <strong className="text-white">{selectedCat.name}</strong> ?
-                      </>
-                    )
-                  )}
+        {/* ── Modale : Aperçu photo plein cadre ── */}
+        <AdminModal
+          isOpen={Boolean(lightboxPhoto)}
+          onClose={() => setLightboxPhoto(null)}
+          title={lightboxPhoto?.title || 'Aperçu de la photo'}
+          subtitle={
+            lightboxPhoto
+              ? [
+                  lightboxPhoto.galery?.title,
+                  lightboxPhoto.date ? formatFrenchDate(lightboxPhoto.date, 'long') : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+              : undefined
+          }
+          size="xl"
+        >
+          {lightboxPhoto && lightboxSafeUrl && (
+            <div className="rounded-xl overflow-hidden bg-[#0A0C10] border border-[#262B36] flex items-center justify-center">
+              <CloudinaryImage
+                src={lightboxSafeUrl}
+                width={1600}
+                alt={lightboxPhoto.title || 'Photo de la galerie'}
+                className="max-w-full max-h-[70vh] w-auto object-contain"
+              />
+            </div>
+          )}
+        </AdminModal>
+
+        {/* ── Modale : Suppression Album / Photo ── */}
+        <AdminModal
+          isOpen={Boolean(deleteModal)}
+          onClose={() => {
+            if (isDeleting) return
+            setDeleteModal(null)
+            setSelectedAlbum(null)
+            setSelectedPhoto(null)
+          }}
+          title={deleteModal === 'album' ? "Supprimer l'album" : 'Supprimer la photo'}
+          size="sm"
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setDeleteModal(null)
+                  setSelectedAlbum(null)
+                  setSelectedPhoto(null)
+                }}
+                disabled={isDeleting}
+                className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-lg border border-[#2E3442] bg-[#161920] text-[13px] font-medium text-[#D4D4D8] hover:border-[#4B5563] hover:text-white disabled:opacity-50 cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                onClick={deleteModal === 'album' ? confirmDeleteAlbum : confirmDeletePhoto}
+                disabled={isDeleting}
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-lg bg-[#DC2626] text-white text-[13px] font-semibold hover:bg-[#B91C1C] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F87171]"
+              >
+                {isDeleting ? 'Suppression…' : 'Supprimer'}
+              </button>
+            </>
+          }
+        >
+          {deleteModal === 'album' && selectedAlbum && (
+            <div className="space-y-3 text-[14px] text-[#D4D4D8] leading-relaxed">
+              <p>
+                Voulez-vous vraiment supprimer l'album{' '}
+                <strong className="font-semibold text-[#F4F4F5]">« {selectedAlbum.title} »</strong>{' '}
+                ?
+              </p>
+              <div className="rounded-lg border border-[#DC2626]/35 bg-[#DC2626]/10 p-3 flex items-start gap-2.5 text-[12px] text-[#FCA5A5]">
+                <AlertCircle size={15} aria-hidden="true" className="shrink-0 mt-0.5" />
+                <p className="leading-snug">
+                  Cette action supprimera également toutes les photos rattachées à cet album sur
+                  Cloudinary.
                 </p>
               </div>
-              <div className="flex gap-3 mt-6 pt-4 border-t border-slate-850">
-                <button
-                  onClick={() => {
-                    setDeleteModal(null)
-                    setSelectedAlbum(null)
-                    setSelectedPhoto(null)
-                    setSelectedCat(null)
-                  }}
-                  className="flex-1 py-3 rounded-xl border border-slate-800 text-slate-350 hover:bg-slate-850 text-xs font-bold transition-colors"
-                >
-                  Annuler
-                </button>
-                <button
-                  onClick={
-                    deleteModal === 'album'
-                      ? confirmDeleteAlbum
-                      : deleteModal === 'photo'
-                        ? confirmDeletePhoto
-                        : confirmDeleteCategory
-                  }
-                  className="flex-1 py-3 rounded-xl bg-red-500 hover:bg-red-600 text-white text-xs font-black transition-all shadow-lg shadow-red-500/10"
-                >
-                  Confirmer
-                </button>
-              </div>
             </div>
-          </div>
-        )}
+          )}
+
+          {deleteModal === 'photo' && selectedPhoto && (
+            <p className="text-[14px] text-[#D4D4D8] leading-relaxed">
+              Voulez-vous supprimer définitivement cette photo de la galerie et de Cloudinary ?
+            </p>
+          )}
+        </AdminModal>
       </AdminLayout>
     </>
   )

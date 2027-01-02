@@ -7,6 +7,7 @@ interface PublicPaginationProps {
   totalItems: number
   perPage: number
   onPageChange: (page: number) => void
+  itemLabel?: string
 }
 
 function getVisiblePages(current: number, total: number): (number | 'ellipsis')[] {
@@ -41,6 +42,7 @@ const PublicPagination: React.FC<PublicPaginationProps> = ({
   totalItems,
   perPage,
   onPageChange,
+  itemLabel = 'ressources',
 }) => {
   if (totalPages <= 1 || totalItems <= 0) return null
 
@@ -56,10 +58,13 @@ const PublicPagination: React.FC<PublicPaginationProps> = ({
         <span className="font-semibold text-[#1C1917]">
           {startItem}–{endItem}
         </span>{' '}
-        sur <span className="font-semibold text-[#1C1917]">{totalItems}</span> ressources
+        sur <span className="font-semibold text-[#1C1917]">{totalItems}</span> {itemLabel}
       </p>
 
-      <nav aria-label="Pagination du catalogue" className="flex items-center gap-1.5 flex-wrap">
+      <nav
+        aria-label={`Pagination des ${itemLabel}`}
+        className="flex items-center gap-1.5 flex-wrap"
+      >
         <button
           type="button"
           onClick={() => onPageChange(safeCurrent - 1)}
@@ -85,7 +90,9 @@ const PublicPagination: React.FC<PublicPaginationProps> = ({
               <button
                 key={entry}
                 type="button"
-                onClick={() => onPageChange(entry)}
+                onClick={() => {
+                  if (entry !== safeCurrent) onPageChange(entry)
+                }}
                 aria-current={entry === safeCurrent ? 'page' : undefined}
                 aria-label={`Page ${entry}`}
                 className={`inline-flex items-center justify-center min-w-[44px] min-h-[44px] px-3 rounded-lg border text-[14px] font-semibold tabular-nums transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] ${

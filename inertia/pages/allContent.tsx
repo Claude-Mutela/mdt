@@ -710,23 +710,39 @@ const AllContent: React.FC<{ items?: MediaItem[] }> = ({ items = [] }) => {
                   ) : (
                     <>
                       {selectedItem.type === 'video' && (
-                        <div className="aspect-video w-full bg-black">
-                          {isValidYoutube ? (
-                            <iframe
-                              className="w-full h-full"
-                              src={getYoutubeEmbedUrl(safeModalUrl, true)}
-                              title={modalTitle}
-                              referrerPolicy="strict-origin-when-cross-origin"
-                              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                              allowFullScreen
-                            />
-                          ) : (
-                            <video controls autoPlay className="w-full h-full object-contain">
-                              <source src={safeModalUrl} />
-                              Votre navigateur ne supporte pas la lecture de cette vidéo.
-                            </video>
+                        <>
+                          <div className="aspect-video w-full bg-black">
+                            {isValidYoutube ? (
+                              <iframe
+                                className="w-full h-full"
+                                src={getYoutubeEmbedUrl(safeModalUrl, true)}
+                                title={modalTitle}
+                                referrerPolicy="strict-origin-when-cross-origin"
+                                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                                allowFullScreen
+                              />
+                            ) : (
+                              <video controls autoPlay className="w-full h-full object-contain">
+                                <source src={safeModalUrl} />
+                                Votre navigateur ne supporte pas la lecture de cette vidéo.
+                              </video>
+                            )}
+                          </div>
+                          {isValidYoutube && (
+                            <div className="px-4 py-2.5 border-t border-white/10 bg-[#1C1917] flex flex-wrap items-center justify-between gap-2 text-[13px] text-[#D6CEC2]">
+                              <span>Un souci de lecture sur mobile ?</span>
+                              <a
+                                href={safeModalUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 font-semibold text-[#FDBA74] hover:text-white underline underline-offset-4 touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white rounded-sm"
+                              >
+                                <span>Ouvrir dans l'app YouTube</span>
+                                <ExternalLink size={13} aria-hidden="true" />
+                              </a>
+                            </div>
                           )}
-                        </div>
+                        </>
                       )}
 
                       {selectedItem.type === 'audio' && (

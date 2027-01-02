@@ -1,5 +1,4 @@
-import { Head } from '@inertiajs/react'
-import { useEffect } from 'react'
+import PrintDocumentShell from '../../components/PrintDocumentShell'
 
 interface Ministry {
   id: number
@@ -26,144 +25,102 @@ interface Props {
   printDate: string
 }
 
-export default function AdminMembresPrint({ members, filterTitle, printDate }: Props) {
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      window.print()
-    }, 500)
-    return () => clearTimeout(timer)
-  }, [])
+const TYPE_MEMBER_LABELS: Record<string, string> = {
+  responsable: 'Responsable',
+  membre: 'Membre',
+  visiteur: 'Visiteur',
+}
 
+export default function AdminMembresPrint({ members = [], filterTitle, printDate }: Props) {
   return (
-    <>
-      <Head title={`${filterTitle} - Impression`} />
-
-      <div className="bg-white text-black min-h-screen p-8 max-w-[29.7cm] mx-auto print:p-8 print:max-w-none">
-        {/* En-tête */}
-        <div className="flex items-center justify-between border-b-2 border-slate-200 pb-6 mb-8">
-          <div className="flex items-center gap-4">
-            <img src="/log-phila-mdt.webp" alt="Logo Phila MDT" className="h-16 object-contain" />
-            <div>
-              <h1 className="text-2xl font-bold text-slate-800 uppercase tracking-wide">
-                Phila MAISON DE TÉMOIGNAGES
-              </h1>
-              <p className="text-slate-600 font-semibold text-sm mb-1">
-                Administration de l'église
-              </p>
-              <p className="text-slate-500 text-xs">
-                Avenue Zoao n°25, Q/Matonge, C/Kalamu, Kinshasa RDC
-              </p>
-            </div>
-          </div>
-          <div className="text-right">
-            <div className="text-sm font-medium text-slate-600">Date d'impression</div>
-            <div className="font-bold text-slate-800">{printDate}</div>
-          </div>
-        </div>
-
-        {/* Titre du document */}
-        <div className="text-center mb-8">
-          <h2 className="text-xl font-bold text-slate-800 uppercase bg-slate-100 py-3 px-6 inline-block rounded-lg print:bg-transparent print:border print:border-slate-300">
-            {filterTitle}
-          </h2>
-          <p className="text-slate-500 mt-2">Total : {members.length} membre(s)</p>
-        </div>
-
-        {/* Tableau de données */}
-        <table className="w-full text-left border-collapse text-sm border-2 border-slate-300">
-          <thead>
-            <tr className="bg-slate-100 print:bg-slate-100">
-              <th className="border border-slate-300 px-4 py-3 font-bold text-slate-700">
-                Nom complet
-              </th>
-              <th className="border border-slate-300 px-4 py-3 font-bold text-slate-700">
-                Contact
-              </th>
-              <th className="border border-slate-300 px-4 py-3 font-bold text-slate-700">
-                Ministère
-              </th>
-              <th className="border border-slate-300 px-4 py-3 font-bold text-slate-700">Genre</th>
-              <th className="border border-slate-300 px-4 py-3 font-bold text-slate-700">Statut</th>
-              <th className="border border-slate-300 px-4 py-3 font-bold text-slate-700">
-                Type de membre
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {members.length > 0 ? (
-              members.map((m) => (
-                <tr key={m.id} className="hover:bg-slate-50 print:break-inside-avoid">
-                  <td className="border border-slate-300 px-4 py-2">
-                    <div className="font-semibold text-slate-800">
-                      {m.firstname} {m.lastname}
-                    </div>
-                  </td>
-                  <td className="border border-slate-300 px-4 py-2">
-                    <div className="text-slate-600">{m.phone || '-'}</div>
-                    <div className="text-slate-500 text-xs">{m.email || ''}</div>
-                  </td>
-                  <td className="border border-slate-300 px-4 py-2 text-slate-700">
-                    {m.ministry ? (
-                      m.ministry.name
-                    ) : (
-                      <span className="italic text-slate-400">Aucun</span>
-                    )}
-                  </td>
-                  <td className="border border-slate-300 px-4 py-2 text-slate-700">
-                    {m.gender === 'M' ? 'Homme' : m.gender === 'F' ? 'Femme' : '-'}
-                  </td>
-                  <td className="border border-slate-300 px-4 py-2">
-                    <span
-                      className={`font-semibold text-xs uppercase ${m.statut === 'actif' ? 'text-green-600' : 'text-red-600'}`}
-                    >
-                      {m.statut}
-                    </span>
-                  </td>
-                  <td className="border border-slate-300 px-4 py-2">
-                    <span className="text-sm font-medium text-slate-700 capitalize">
-                      {m.typeMember || '-'}
-                    </span>
-                  </td>
-                </tr>
-              ))
-            ) : (
-              <tr>
-                <td
-                  colSpan={6}
-                  className="border border-slate-300 px-4 py-8 text-center text-slate-500 italic"
-                >
-                  Aucun membre trouvé pour cette sélection.
+    <PrintDocumentShell
+      headTitle={filterTitle}
+      moduleLabel="Administration de l'église — Répertoire des membres"
+      filterTitle={filterTitle}
+      printDate={printDate}
+      totalLabel={`Total : ${members.length} membre${members.length > 1 ? 's' : ''}`}
+    >
+      <table className="w-full text-left border-collapse text-[12px] border border-[#CBD5E1]">
+        <thead>
+          <tr className="bg-[#F5F3EF]">
+            <th
+              scope="col"
+              className="border border-[#CBD5E1] px-3 py-2 font-bold text-[#1C1917] w-10 text-center"
+            >
+              #
+            </th>
+            <th scope="col" className="border border-[#CBD5E1] px-3 py-2 font-bold text-[#1C1917]">
+              Nom complet
+            </th>
+            <th scope="col" className="border border-[#CBD5E1] px-3 py-2 font-bold text-[#1C1917]">
+              Contact
+            </th>
+            <th scope="col" className="border border-[#CBD5E1] px-3 py-2 font-bold text-[#1C1917]">
+              Ministère
+            </th>
+            <th scope="col" className="border border-[#CBD5E1] px-3 py-2 font-bold text-[#1C1917]">
+              Genre
+            </th>
+            <th scope="col" className="border border-[#CBD5E1] px-3 py-2 font-bold text-[#1C1917]">
+              Statut
+            </th>
+            <th scope="col" className="border border-[#CBD5E1] px-3 py-2 font-bold text-[#1C1917]">
+              Catégorie
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {members.length > 0 ? (
+            members.map((m, idx) => (
+              <tr key={m.id} className="even:bg-[#FAF8F5] print-avoid-break">
+                <td className="border border-[#CBD5E1] px-3 py-2 text-center text-[#57534E] tabular-nums">
+                  {idx + 1}
+                </td>
+                <td className="border border-[#CBD5E1] px-3 py-2 font-semibold text-[#1C1917]">
+                  {m.firstname} {m.lastname}
+                </td>
+                <td className="border border-[#CBD5E1] px-3 py-2">
+                  <div className="text-[#1C1917] tabular-nums">{m.phone || '—'}</div>
+                  {m.email && <div className="text-[#57534E] text-[11px] break-all">{m.email}</div>}
+                </td>
+                <td className="border border-[#CBD5E1] px-3 py-2 text-[#1C1917]">
+                  {m.ministry ? (
+                    m.ministry.name
+                  ) : (
+                    <span className="italic text-[#57534E]">Aucun</span>
+                  )}
+                </td>
+                <td className="border border-[#CBD5E1] px-3 py-2 text-[#1C1917]">
+                  {m.gender === 'M' ? 'Homme' : m.gender === 'F' ? 'Femme' : '—'}
+                </td>
+                <td className="border border-[#CBD5E1] px-3 py-2">
+                  <span
+                    className={`inline-block px-2 py-0.5 rounded border text-[10px] font-bold uppercase tracking-wide ${
+                      m.statut === 'actif'
+                        ? 'border-[#15803D] text-[#166534] bg-[#F0FDF4]'
+                        : 'border-[#57534E] text-[#44403C] bg-[#F5F5F4]'
+                    }`}
+                  >
+                    {m.statut === 'actif' ? 'Actif' : 'Inactif'}
+                  </span>
+                </td>
+                <td className="border border-[#CBD5E1] px-3 py-2 text-[#1C1917] font-medium">
+                  {m.typeMember ? (TYPE_MEMBER_LABELS[m.typeMember] ?? m.typeMember) : '—'}
                 </td>
               </tr>
-            )}
-          </tbody>
-        </table>
-
-        {/* Pied de page */}
-        <div className="mt-12 pt-4 border-t border-slate-200 flex justify-between items-center text-xs text-slate-400">
-          <span>Document généré par Phila MDT</span>
-        </div>
-      </div>
-
-      <style>{`
-        @media print {
-          /* En mettant margin à 0, le navigateur n'affiche pas l'URL ni le titre de la page (headers/footers par défaut) */
-          @page {
-            size: A4 landscape;
-            margin: 0; 
-          }
-          
-          body {
-            background-color: white !important;
-            -webkit-print-color-adjust: exact;
-            print-color-adjust: exact;
-          }
-          
-          ::-webkit-scrollbar {
-            display: none;
-          }
-        }
-      `}</style>
-    </>
+            ))
+          ) : (
+            <tr>
+              <td
+                colSpan={7}
+                className="border border-[#CBD5E1] px-4 py-8 text-center text-[#57534E] italic"
+              >
+                Aucun membre trouvé pour cette sélection.
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </PrintDocumentShell>
   )
 }

@@ -1,19 +1,21 @@
-import { Head, useForm } from '@inertiajs/react'
+import { Head, Link, useForm } from '@inertiajs/react'
 import {
+  AlertCircle,
+  ArrowRight,
+  CalendarDays,
+  CheckCircle2,
+  ChevronDown,
+  Clock,
+  ExternalLink,
+  Loader2,
+  Lock,
+  Mail,
   MapPin,
   Phone,
-  Clock,
   Send,
-  ExternalLink,
-  AlertCircle,
-  CheckCircle2,
-  User,
-  Mail,
-  MessageSquare,
-  Tag,
   ShieldCheck,
 } from 'lucide-react'
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 /* ── Types globaux reCAPTCHA ─────────────────────────────────────── */
 declare global {
@@ -28,37 +30,59 @@ declare global {
   }
 }
 
-/* ── Helpers ─────────────────────────────────────────────────────── */
+interface ContactProps {
+  recaptchaSiteKey?: string
+}
 
-/** Affiche un message d'erreur sous un champ */
-function FieldError({ message }: { message?: string }) {
+interface SubmittedMessage {
+  name: string
+  email: string
+  subject: string
+}
+
+const SUBJECT_OPTIONS = ["Demande d'information", 'Sujet de prière', 'Témoignage', 'Autre'] as const
+
+const WEEKLY_SCHEDULE = [
+  { day: 'Dimanche', title: 'Culte dominical', hours: '08h00 – 10h00' },
+  { day: 'Mardi', title: 'Mardi Malakisi (Enseignement)', hours: '17h30 – 19h30' },
+  { day: 'Jeudi', title: 'Jeudi Etoko (Prière)', hours: '17h30 – 19h30' },
+] as const
+
+const FIELD_ID_MAP: Record<string, string> = {
+  name: 'contact-name',
+  email: 'contact-email',
+  subject: 'contact-subject',
+  message: 'contact-message',
+  recaptchaToken: 'contact-recaptcha-widget',
+}
+
+function FieldError({ id, message }: { id: string; message?: string }) {
   if (!message) return null
   return (
-    <p className="flex items-center gap-1.5 text-red-500 text-xs mt-1.5 ml-0.5 font-medium animate-in fade-in slide-in-from-top-1 duration-200">
-      <AlertCircle size={12} className="shrink-0" />
-      {message}
+    <p id={id} className="mt-1.5 flex items-center gap-1.5 text-[13px] font-medium text-[#B91C1C]">
+      <AlertCircle size={14} aria-hidden="true" className="shrink-0" />
+      <span>{message}</span>
     </p>
   )
 }
 
-/** Classes CSS d'un champ selon son état d'erreur */
-function inputClass(hasError?: string) {
-  return `w-full bg-slate-50 border ${
+function getInputClassName(hasError?: string) {
+  return `w-full min-h-[44px] rounded-lg border px-3.5 py-2.5 text-[15px] text-[#1C1917] placeholder:text-[#57534E] transition-colors focus-visible:outline-none focus-visible:ring-2 ${
     hasError
-      ? 'border-red-400 bg-red-50/30 focus:border-red-500 focus:ring-2 focus:ring-red-200'
-      : 'border-slate-200 focus:border-primary focus:ring-2 focus:ring-primary/10'
-  } text-slate-900 text-sm rounded-xl block px-4 py-3.5 outline-none transition-all shadow-sm`
+      ? 'border-[#B91C1C] bg-[#FEF2F2] focus:border-[#B91C1C] focus-visible:ring-[#B91C1C]/30'
+      : 'border-[#D6CEC2] bg-[#FAF8F5] focus:bg-white focus:border-[#C35100] focus-visible:ring-[#C35100]/30'
+  }`
 }
 
-/* ── Composant principal ─────────────────────────────────────────── */
+export default function Contact({ recaptchaSiteKey = '' }: ContactProps) {
+  const [submittedMessage, setSubmittedMessage] = useState<SubmittedMessage | null>(null)
+  const [serverError, setServerError] = useState<string | null>(null)
+  const [recaptchaLoadError, setRecaptchaLoadError] = useState<string | null>(null)
 
-const Contact: React.FC<{ recaptchaSiteKey?: string }> = ({ recaptchaSiteKey = '' }) => {
-  const [isSubmitted, setIsSubmitted] = useState(false)
   const recaptchaContainerRef = useRef<HTMLDivElement>(null)
   const widgetIdRef = useRef<number | null>(null)
-  const scriptLoadedRef = useRef(false)
 
-  const { data, setData, post, processing, errors, reset, hasErrors } = useForm({
+  const { data, setData, post, processing, errors, reset, clearErrors, setError } = useForm({
     name: '',
     email: '',
     subject: "Demande d'information",
@@ -66,410 +90,689 @@ const Contact: React.FC<{ recaptchaSiteKey?: string }> = ({ recaptchaSiteKey = '
     recaptchaToken: '',
   })
 
-  /* ── Chargement dynamique du script reCAPTCHA ── */
-  const renderWidget = useCallback(() => {
-    if (!recaptchaContainerRef.current || !recaptchaSiteKey || widgetIdRef.current !== null) return
+  const setDataRef = useRef(setData)
+  const clearErrorsRef = useRef(clearErrors)
+  setDataRef.current = setData
+  clearErrorsRef.current = clearErrors
 
-    widgetIdRef.current = window.grecaptcha.render(recaptchaContainerRef.current, {
-      'sitekey': recaptchaSiteKey,
-      'callback': (token: string) => {
-        setData('recaptchaToken', token)
-      },
-      'expired-callback': () => {
-        setData('recaptchaToken', '')
-      },
-      'error-callback': () => {
-        setData('recaptchaToken', '')
-      },
-      'theme': 'light',
-      'size': 'normal',
-    })
-  }, [recaptchaSiteKey, setData])
+  const isSubmitted = submittedMessage !== null
+
+  /* ── Chargement résilient du widget reCAPTCHA ── */
+  const renderWidget = useCallback(() => {
+    if (
+      !recaptchaContainerRef.current ||
+      !recaptchaSiteKey ||
+      widgetIdRef.current !== null ||
+      typeof window.grecaptcha?.render !== 'function'
+    ) {
+      return
+    }
+    try {
+      widgetIdRef.current = window.grecaptcha.render(recaptchaContainerRef.current, {
+        'sitekey': recaptchaSiteKey,
+        'theme': 'light',
+        'size': 'normal',
+        'callback': (token: string) => {
+          setDataRef.current('recaptchaToken', token)
+          setRecaptchaLoadError(null)
+          clearErrorsRef.current('recaptchaToken')
+        },
+        'expired-callback': () => {
+          setDataRef.current('recaptchaToken', '')
+        },
+        'error-callback': () => {
+          setDataRef.current('recaptchaToken', '')
+          setRecaptchaLoadError(
+            'La vérification anti-robot a échoué. Rechargez la page et réessayez.'
+          )
+        },
+      })
+    } catch {
+      setRecaptchaLoadError(
+        'Impossible de charger la vérification anti-robot. Réessayez plus tard.'
+      )
+    }
+  }, [recaptchaSiteKey])
 
   useEffect(() => {
-    // Lorsque la modale de succès est affichée, le formulaire est démonté — rien à faire
     if (isSubmitted || !recaptchaSiteKey) return
-
-    // Si le widget est déjà monté, ne pas le recréer
     if (widgetIdRef.current !== null) return
 
-    // Le script Google est déjà chargé (page rechargée ou "Envoyer un autre message")
-    if (window.grecaptcha) {
+    if (typeof window.grecaptcha?.render === 'function') {
       renderWidget()
       return
     }
 
-    // Première visite : charger le script une seule fois
-    if (scriptLoadedRef.current) return
-    scriptLoadedRef.current = true
+    const grecaptchaWithReady = window.grecaptcha as
+      | { ready?: (cb: () => void) => void }
+      | undefined
+    if (typeof grecaptchaWithReady?.ready === 'function') {
+      grecaptchaWithReady.ready(renderWidget)
+      return
+    }
 
-    // Callback global appelé par l'API Google une fois le script prêt
     window.onRecaptchaLoad = renderWidget
+    const existing = document.querySelector<HTMLScriptElement>('script[src*="recaptcha"]')
+    const onExistingLoad = () => {
+      const api = window.grecaptcha as
+        | { ready?: (cb: () => void) => void; render?: unknown }
+        | undefined
+      if (typeof api?.render === 'function') {
+        renderWidget()
+      } else if (typeof api?.ready === 'function') {
+        api.ready(renderWidget)
+      }
+    }
 
-    const script = document.createElement('script')
-    script.src = 'https://www.google.com/recaptcha/api.js?onload=onRecaptchaLoad&render=explicit'
-    script.async = true
-    script.defer = true
-    document.head.appendChild(script)
+    if (existing) {
+      existing.addEventListener('load', onExistingLoad)
+    } else {
+      const script = document.createElement('script')
+      script.src = 'https://www.google.com/recaptcha/api.js?onload=onRecaptchaLoad&render=explicit'
+      script.async = true
+      script.defer = true
+      script.onerror = () => {
+        script.remove()
+        setRecaptchaLoadError(
+          "Le module anti-robot n'a pas pu se charger. Désactivez votre bloqueur ou réessayez."
+        )
+      }
+      document.head.appendChild(script)
+    }
 
     return () => {
-      // Nettoyage du callback global quand le composant est démonté
-      delete (window as any).onRecaptchaLoad
+      existing?.removeEventListener('load', onExistingLoad)
+      delete (window as unknown as { onRecaptchaLoad?: () => void }).onRecaptchaLoad
     }
   }, [isSubmitted, recaptchaSiteKey, renderWidget])
 
+  const resetRecaptcha = () => {
+    if (recaptchaSiteKey && widgetIdRef.current !== null) {
+      try {
+        window.grecaptcha?.reset(widgetIdRef.current)
+      } catch {
+        // Ignore widget reset errors if reCAPTCHA is unavailable
+      }
+    }
+    setData('recaptchaToken', '')
+  }
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
+    setServerError(null)
+
+    if (recaptchaSiteKey && !data.recaptchaToken) {
+      setError(
+        'recaptchaToken',
+        "Veuillez cocher la case « Je ne suis pas un robot » avant d'envoyer."
+      )
+      const widgetEl = document.getElementById('contact-recaptcha-widget')
+      widgetEl?.focus()
+      widgetEl?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      return
+    }
+
+    const summary: SubmittedMessage = {
+      name: data.name.trim(),
+      email: data.email.trim(),
+      subject: data.subject,
+    }
+
     post('/contact', {
-      onSuccess: () => {
-        setIsSubmitted(true)
+      preserveScroll: true,
+      onSuccess: (page) => {
+        const flash = (page.props as { flash?: { error?: string; success?: string } }).flash
+        if (flash?.error) {
+          setServerError(flash.error)
+          resetRecaptcha()
+          return
+        }
+        setSubmittedMessage(summary)
         reset()
-        // Vider le widgetId : quand l'utilisateur clique "Envoyer un autre message",
-        // le div reCAPTCHA sera remonté vide et l'effect le re-rendra automatiquement.
         widgetIdRef.current = null
       },
-      onError: () => {
-        // Erreur VineJS ou reCAPTCHA — réinitialiser le widget pour que l'utilisateur
-        // re-coche la case (le token précédent a peut-être été consommé par Google)
-        if (widgetIdRef.current !== null && window.grecaptcha) {
-          window.grecaptcha.reset(widgetIdRef.current)
+      onError: (validationErrors) => {
+        if (validationErrors.recaptchaToken) {
+          resetRecaptcha()
         }
-        setData('recaptchaToken', '')
+        const firstField = Object.keys(validationErrors)[0]
+        const targetId = FIELD_ID_MAP[firstField]
+        if (targetId) {
+          const el = document.getElementById(targetId)
+          el?.focus()
+          el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        }
       },
     })
   }
+
+  const errorCount = Object.keys(errors).length
 
   return (
     <>
       <Head title="Contactez-nous — Phila MDT">
         <meta
           name="description"
-          content="Une question, une suggestion ou besoin d'informations ? Contactez l'équipe de la Phila Maison de Témoignages (MDT)."
+          content="Une question, un témoignage ou une demande d'information ? Contactez l'équipe de Phila Maison de Témoignages (Matonge, Kinshasa)."
         />
       </Head>
-      <div className="bg-background-off min-h-screen animate-in fade-in slide-in-from-left-4 duration-700">
-        <div className="max-w-7xl mx-auto px-4 md:px-8 py-20">
-          {/* ── En-tête ── */}
-          <div className="text-center space-y-3 md:space-y-4 mb-10 md:mb-16">
-            <h1 className="text-slate-900 text-3xl sm:text-4xl md:text-6xl font-black font-serif">
-              Contactez-nous
-            </h1>
-            <p className="text-slate-500 text-sm sm:text-base md:text-lg max-w-2xl mx-auto">
-              Nous sommes là pour vous. Que ce soit pour une demande d'information, un témoignage ou
-              un sujet de prière, n'hésitez pas à nous écrire.
-            </p>
+
+      <div className="min-h-screen bg-[#F8F6F2] text-[#1C1917]">
+        {/* 1. Compact Editorial Hero (white surface) */}
+        <section className="bg-white border-b border-[#E6E0D6] pt-6 pb-8 sm:pt-10 sm:pb-12">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="max-w-3xl space-y-4">
+              <div className="flex items-center gap-3">
+                <span className="h-px w-8 bg-[#C35100]" aria-hidden="true" />
+                <span className="text-[13px] font-semibold uppercase tracking-[0.14em] text-[#9A3412]">
+                  Nous écrire
+                </span>
+              </div>
+
+              <h1
+                className="font-bold text-[#1C1917] leading-[1.1] tracking-[-0.025em] text-balance"
+                style={{ fontSize: 'clamp(2rem, 1.4rem + 2.2vw, 3rem)' }}
+              >
+                Contactez-nous
+              </h1>
+
+              <p className="text-[1rem] sm:text-[1.0625rem] text-[#44403C] leading-[1.6] max-w-[54ch]">
+                Une question sur nos cultes, un témoignage à partager ou une demande d'information ?
+                Écrivez-nous ci-dessous ou rejoignez-nous directement au Temple à Matonge.
+              </p>
+            </div>
           </div>
+        </section>
 
-          <div className="grid lg:grid-cols-12 gap-12 lg:gap-20">
-            {/* ── Formulaire ── */}
-            <div className="lg:col-span-7">
-              <div className="bg-white p-8 md:p-12 rounded-3xl shadow-xl border border-slate-100">
-                {isSubmitted ? (
-                  /* ── État de succès ── */
-                  <div className="text-center py-12 animate-in fade-in zoom-in duration-500">
-                    <div className="w-24 h-24 bg-green-50 text-green-500 rounded-full flex items-center justify-center mx-auto mb-6">
-                      <CheckCircle2 size={48} />
-                    </div>
-                    <h2 className="text-3xl font-bold text-slate-900 mb-4 font-serif">
-                      Message envoyé !
-                    </h2>
-                    <p className="text-slate-600 mb-10 max-w-md mx-auto leading-relaxed">
-                      Votre message a bien été reçu. Nous vous avons envoyé un accusé de réception
-                      et reviendrons vers vous très prochainement.
-                    </p>
-                    <button
-                      onClick={() => setIsSubmitted(false)}
-                      className="bg-primary hover:bg-primary-dark text-white px-8 py-3 rounded-xl font-bold transition-all active:scale-95"
+        {/* 2. Form & Coordinates (warm neutral #F8F6F2) */}
+        <section className="py-10 sm:py-16">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+              {/* Left column: Contact Form */}
+              <div className="lg:col-span-7">
+                <div className="rounded-xl border border-[#E6E0D6] bg-white p-4 sm:p-8 lg:p-10">
+                  {submittedMessage ? (
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      className="py-6 sm:py-10 text-center max-w-lg mx-auto space-y-6"
                     >
-                      Envoyer un autre message
-                    </button>
-                  </div>
-                ) : (
-                  /* ── Formulaire de saisie ── */
-                  <>
-                    <h3 className="text-2xl font-bold font-serif mb-2">Envoyez-nous un message</h3>
-                    <p className="text-slate-500 text-sm mb-8">
-                      Tous les champs sont obligatoires.
-                    </p>
+                      <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-xl border border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]">
+                        <CheckCircle2 size={28} strokeWidth={1.75} aria-hidden="true" />
+                      </div>
 
-                    {/* Bannière d'erreur globale */}
-                    {hasErrors && (
-                      <div className="mb-6 p-4 rounded-xl bg-red-50 border border-red-200 flex items-start gap-3 animate-in fade-in slide-in-from-top-2 duration-300">
-                        <AlertCircle size={18} className="text-red-500 shrink-0 mt-0.5" />
-                        <p className="text-red-700 text-sm font-semibold">
-                          Veuillez corriger les erreurs ci-dessous avant d'envoyer.
+                      <div className="space-y-2">
+                        <h2 className="text-[1.5rem] font-bold text-[#1C1917] leading-tight">
+                          Message envoyé
+                        </h2>
+                        <p className="text-[15px] text-[#44403C] leading-[1.6]">
+                          Merci{submittedMessage.name ? ` ${submittedMessage.name}` : ''}. Votre
+                          message a bien été transmis à l'équipe de Phila MDT. Nous vous répondrons
+                          à l'adresse{' '}
+                          <span className="font-semibold text-[#1C1917]">
+                            {submittedMessage.email}
+                          </span>{' '}
+                          dans les meilleurs délais.
                         </p>
                       </div>
-                    )}
 
+                      <dl className="rounded-lg border border-[#ECE7DF] bg-[#FAF8F5] p-4 text-left text-[14px]">
+                        <dt className="text-[12px] font-semibold uppercase tracking-[0.08em] text-[#57534E]">
+                          Objet envoyé
+                        </dt>
+                        <dd className="mt-0.5 font-semibold text-[#1C1917]">
+                          {submittedMessage.subject}
+                        </dd>
+                      </dl>
+
+                      <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setSubmittedMessage(null)}
+                          className="inline-flex items-center justify-center min-h-[44px] px-5 rounded-lg bg-[#C35100] text-white text-[14px] font-semibold hover:bg-[#9A3412] transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] focus-visible:ring-offset-2"
+                        >
+                          Envoyer un autre message
+                        </button>
+                        <Link
+                          href="/agenda"
+                          className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-5 rounded-lg border border-[#D6CEC2] bg-white text-[#1C1917] text-[14px] font-semibold hover:border-[#C35100] hover:text-[#9A3412] transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] focus-visible:ring-offset-2"
+                        >
+                          <span>Voir l'agenda des cultes</span>
+                          <ArrowRight size={15} aria-hidden="true" />
+                        </Link>
+                      </div>
+                    </div>
+                  ) : (
                     <form
                       id="contact-form"
                       onSubmit={handleSubmit}
                       className="space-y-6"
                       noValidate
                     >
-                      {/* Nom complet */}
-                      <div>
-                        <label
-                          htmlFor="contact-name"
-                          className="text-sm font-bold text-slate-700 flex items-center gap-2 mb-1.5"
-                        >
-                          <User size={14} className="text-primary" /> Nom complet
-                        </label>
-                        <input
-                          id="contact-name"
-                          type="text"
-                          autoComplete="name"
-                          placeholder="Votre nom et prénom"
-                          value={data.name}
-                          onChange={(e) => setData('name', e.target.value)}
-                          className={inputClass(errors.name)}
-                          aria-describedby={errors.name ? 'contact-name-error' : undefined}
-                        />
-                        <FieldError message={errors.name} />
+                      <div className="pb-5 border-b border-[#ECE7DF] flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
+                        <h2 className="text-[1.25rem] font-bold text-[#1C1917]">
+                          Envoyer un message
+                        </h2>
+                        <p className="text-[13px] text-[#57534E]">
+                          Tous les champs sont obligatoires.
+                        </p>
                       </div>
 
-                      {/* Adresse Email */}
-                      <div>
-                        <label
-                          htmlFor="contact-email"
-                          className="text-sm font-bold text-slate-700 flex items-center gap-2 mb-1.5"
+                      {/* Server flash error */}
+                      {serverError && (
+                        <div
+                          role="alert"
+                          className="rounded-lg border border-[#FECACA] bg-[#FEF2F2] p-4 flex items-start gap-3 text-[#991B1B]"
                         >
-                          <Mail size={14} className="text-primary" /> Adresse Email
-                        </label>
-                        <input
-                          id="contact-email"
-                          type="email"
-                          autoComplete="email"
-                          placeholder="nom@exemple.com"
-                          value={data.email}
-                          onChange={(e) => setData('email', e.target.value)}
-                          className={inputClass(errors.email)}
-                          aria-describedby={errors.email ? 'contact-email-error' : undefined}
-                        />
-                        <FieldError message={errors.email} />
+                          <AlertCircle size={18} aria-hidden="true" className="shrink-0 mt-0.5" />
+                          <p className="text-[14px] font-medium leading-snug">{serverError}</p>
+                        </div>
+                      )}
+
+                      {/* Validation error summary */}
+                      {errorCount > 0 && (
+                        <div
+                          role="alert"
+                          className="rounded-lg border border-[#FECACA] bg-[#FEF2F2] p-4 flex items-start gap-3 text-[#991B1B]"
+                        >
+                          <AlertCircle size={18} aria-hidden="true" className="shrink-0 mt-0.5" />
+                          <p className="text-[14px] font-medium leading-snug">
+                            Veuillez corriger les champs indiqués ci-dessous avant d'envoyer.
+                          </p>
+                        </div>
+                      )}
+
+                      {/* Nom complet & E-mail */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
+                        <div>
+                          <label
+                            htmlFor="contact-name"
+                            className="block text-[14px] font-semibold text-[#1C1917] mb-1.5"
+                          >
+                            Nom complet{' '}
+                            <span aria-hidden="true" className="text-[#9A3412]">
+                              *
+                            </span>
+                          </label>
+                          <input
+                            id="contact-name"
+                            name="name"
+                            type="text"
+                            required
+                            maxLength={100}
+                            autoComplete="name"
+                            placeholder="Votre nom et prénom…"
+                            value={data.name}
+                            onChange={(e) => setData('name', e.target.value)}
+                            aria-invalid={Boolean(errors.name)}
+                            aria-describedby={errors.name ? 'contact-name-error' : undefined}
+                            className={getInputClassName(errors.name)}
+                          />
+                          <FieldError id="contact-name-error" message={errors.name} />
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="contact-email"
+                            className="block text-[14px] font-semibold text-[#1C1917] mb-1.5"
+                          >
+                            Adresse e-mail{' '}
+                            <span aria-hidden="true" className="text-[#9A3412]">
+                              *
+                            </span>
+                          </label>
+                          <input
+                            id="contact-email"
+                            name="email"
+                            type="email"
+                            required
+                            maxLength={150}
+                            autoComplete="email"
+                            spellCheck={false}
+                            placeholder="prenom.nom@exemple.com…"
+                            value={data.email}
+                            onChange={(e) => setData('email', e.target.value)}
+                            aria-invalid={Boolean(errors.email)}
+                            aria-describedby={errors.email ? 'contact-email-error' : undefined}
+                            className={getInputClassName(errors.email)}
+                          />
+                          <FieldError id="contact-email-error" message={errors.email} />
+                        </div>
                       </div>
 
-                      {/* Sujet */}
+                      {/* Objet */}
                       <div>
                         <label
                           htmlFor="contact-subject"
-                          className="text-sm font-bold text-slate-700 flex items-center gap-2 mb-1.5"
+                          className="block text-[14px] font-semibold text-[#1C1917] mb-1.5"
                         >
-                          <Tag size={14} className="text-primary" /> Objet
+                          Objet{' '}
+                          <span aria-hidden="true" className="text-[#9A3412]">
+                            *
+                          </span>
                         </label>
-                        <select
-                          id="contact-subject"
-                          value={data.subject}
-                          onChange={(e) => setData('subject', e.target.value)}
-                          className={inputClass(errors.subject) + ' appearance-none cursor-pointer'}
-                        >
-                          <option value="Demande d'information">Demande d'information</option>
-                          <option value="Sujet de prière">Sujet de prière</option>
-                          <option value="Témoignage">Témoignage</option>
-                          <option value="Autre">Autre</option>
-                        </select>
-                        <FieldError message={errors.subject} />
+                        <div className="relative">
+                          <select
+                            id="contact-subject"
+                            name="subject"
+                            required
+                            value={data.subject}
+                            onChange={(e) => setData('subject', e.target.value)}
+                            aria-invalid={Boolean(errors.subject)}
+                            aria-describedby={errors.subject ? 'contact-subject-error' : undefined}
+                            className={`${getInputClassName(errors.subject)} appearance-none pr-10 cursor-pointer [color-scheme:light]`}
+                          >
+                            {SUBJECT_OPTIONS.map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+                          <ChevronDown
+                            size={18}
+                            aria-hidden="true"
+                            className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-[#57534E]"
+                          />
+                        </div>
+                        <FieldError id="contact-subject-error" message={errors.subject} />
                       </div>
 
                       {/* Message */}
                       <div>
                         <label
                           htmlFor="contact-message"
-                          className="text-sm font-bold text-slate-700 flex items-center gap-2 mb-1.5"
+                          className="block text-[14px] font-semibold text-[#1C1917] mb-1.5"
                         >
-                          <MessageSquare size={14} className="text-primary" /> Message
+                          Message{' '}
+                          <span aria-hidden="true" className="text-[#9A3412]">
+                            *
+                          </span>
                         </label>
                         <textarea
                           id="contact-message"
-                          placeholder="Comment pouvons-nous vous aider ?"
+                          name="message"
+                          required
                           rows={6}
+                          maxLength={2000}
+                          placeholder="Comment pouvons-nous vous aider ?…"
                           value={data.message}
                           onChange={(e) => setData('message', e.target.value)}
-                          className={inputClass(errors.message) + ' resize-none'}
-                          aria-describedby={errors.message ? 'contact-message-error' : undefined}
+                          aria-invalid={Boolean(errors.message)}
+                          aria-describedby={
+                            errors.message ? 'contact-message-error' : 'contact-message-hint'
+                          }
+                          className={`${getInputClassName(errors.message)} min-h-[150px] resize-y`}
                         />
-                        {/* Compteur de caractères */}
-                        <div className="flex justify-between items-center mt-1">
-                          <FieldError message={errors.message} />
+                        <div className="mt-1.5 flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            {errors.message ? (
+                              <FieldError id="contact-message-error" message={errors.message} />
+                            ) : (
+                              <p id="contact-message-hint" className="text-[13px] text-[#57534E]">
+                                Minimum 10 caractères.
+                              </p>
+                            )}
+                          </div>
                           <span
-                            className={`text-xs ml-auto ${data.message.length > 1800 ? 'text-red-500' : 'text-slate-400'}`}
+                            className={`text-[13px] tabular-nums shrink-0 ${
+                              data.message.length > 1800
+                                ? 'font-semibold text-[#B91C1C]'
+                                : 'text-[#57534E]'
+                            }`}
                           >
                             {data.message.length} / 2000
                           </span>
                         </div>
                       </div>
 
-                      {/* ── Widget reCAPTCHA ── */}
+                      {/* Widget reCAPTCHA résilient */}
                       {recaptchaSiteKey && (
-                        <div className="flex flex-col gap-2">
-                          <div
-                            ref={recaptchaContainerRef}
-                            id="recaptcha-widget"
-                            aria-label="Vérification anti-robot reCAPTCHA"
+                        <div className="pt-1 space-y-2">
+                          <div className="overflow-x-auto">
+                            <div
+                              ref={recaptchaContainerRef}
+                              id="contact-recaptcha-widget"
+                              tabIndex={-1}
+                              className="inline-block max-[360px]:scale-[0.94] origin-left rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] focus-visible:ring-offset-2"
+                            />
+                          </div>
+
+                          <FieldError
+                            id="contact-recaptcha-error"
+                            message={errors.recaptchaToken}
                           />
-                          {/* Erreur serveur reCAPTCHA (422 via E_VALIDATION_ERROR) */}
-                          {errors.recaptchaToken && (
-                            <p className="flex items-center gap-1.5 text-red-500 text-xs font-medium animate-in fade-in slide-in-from-top-1 duration-200">
-                              <AlertCircle size={12} className="shrink-0" />
-                              {errors.recaptchaToken}
+                          {recaptchaLoadError && !errors.recaptchaToken && (
+                            <p
+                              role="alert"
+                              className="flex items-center gap-1.5 text-[13px] font-medium text-[#B91C1C]"
+                            >
+                              <AlertCircle size={14} aria-hidden="true" className="shrink-0" />
+                              <span>{recaptchaLoadError}</span>
                             </p>
                           )}
-                          {/* Indication avant la première coche */}
-                          {!data.recaptchaToken && !errors.recaptchaToken && (
-                            <p className="flex items-center gap-1.5 text-slate-400 text-xs font-medium">
-                              <ShieldCheck size={13} className="shrink-0" />
-                              Veuillez cocher la case ci-dessus pour confirmer que vous n'êtes pas
-                              un robot.
-                            </p>
-                          )}
+
+                          {!data.recaptchaToken &&
+                            !errors.recaptchaToken &&
+                            !recaptchaLoadError && (
+                              <p className="flex items-center gap-1.5 text-[13px] text-[#57534E]">
+                                <ShieldCheck size={14} aria-hidden="true" className="shrink-0" />
+                                <span>
+                                  Cochez la case ci-dessus pour confirmer que vous n'êtes pas un
+                                  robot.
+                                </span>
+                              </p>
+                            )}
                         </div>
                       )}
 
                       {/* Bouton d'envoi */}
-                      <button
-                        type="submit"
-                        id="contact-submit"
-                        disabled={processing || (!!recaptchaSiteKey && !data.recaptchaToken)}
-                        className="w-full md:w-auto h-14 px-10 bg-primary text-white font-bold rounded-xl shadow-lg hover:bg-primary-dark disabled:opacity-60 disabled:cursor-not-allowed transition-all active:scale-95 flex items-center justify-center gap-2"
-                      >
-                        {processing ? (
-                          <>
-                            <svg className="animate-spin h-5 w-5" viewBox="0 0 24 24" fill="none">
-                              <circle
-                                className="opacity-25"
-                                cx="12"
-                                cy="12"
-                                r="10"
-                                stroke="currentColor"
-                                strokeWidth="4"
+                      <div className="pt-2 space-y-3">
+                        <button
+                          type="submit"
+                          id="contact-submit"
+                          disabled={processing}
+                          className="w-full sm:w-auto min-h-[48px] px-7 rounded-lg bg-[#C35100] text-white text-[15px] font-semibold hover:bg-[#9A3412] disabled:opacity-50 disabled:cursor-not-allowed transition-colors inline-flex items-center justify-center gap-2 touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] focus-visible:ring-offset-2"
+                        >
+                          {processing ? (
+                            <>
+                              <Loader2
+                                size={16}
+                                aria-hidden="true"
+                                className="animate-spin motion-reduce:animate-none"
                               />
-                              <path
-                                className="opacity-75"
-                                fill="currentColor"
-                                d="M4 12a8 8 0 018-8v8H4z"
-                              />
-                            </svg>
-                            Envoi en cours...
-                          </>
-                        ) : (
-                          <>
-                            Envoyer
-                            <Send size={18} />
-                          </>
-                        )}
-                      </button>
+                              <span>Envoi en cours…</span>
+                            </>
+                          ) : (
+                            <>
+                              <span>Envoyer le message</span>
+                              <Send size={15} aria-hidden="true" />
+                            </>
+                          )}
+                        </button>
+
+                        <p className="flex items-center gap-1.5 text-[13px] text-[#57534E]">
+                          <Lock size={13} aria-hidden="true" className="shrink-0" />
+                          <span>Vos coordonnées ne sont utilisées que pour vous répondre.</span>
+                        </p>
+                      </div>
                     </form>
-                  </>
-                )}
-              </div>
-            </div>
-
-            {/* ── Coordonnées ── */}
-            <div className="lg:col-span-5 space-y-8">
-              <h3 className="text-2xl font-bold font-serif">Nos Coordonnées</h3>
-
-              <DetailItem
-                icon={<MapPin size={24} />}
-                title="Adresse"
-                desc="Zoao N°25, Q/ Matonge 1, Blvd Sendwe / Entrée hôtel Sendwe, Kinshasa-RD Congo. BP: 6270"
-              />
-              <DetailItem
-                icon={<Phone size={24} />}
-                title="Contact Direct"
-                desc="+243 999 951 032"
-                sub="contact@philamdt.chrurch"
-              />
-              <div className="bg-white p-8 rounded-2xl border border-slate-100 shadow-sm space-y-6">
-                <div className="flex items-center gap-4 text-primary">
-                  <Clock size={24} />
-                  <h4 className="font-bold font-serif text-lg">Horaires des cultes</h4>
+                  )}
                 </div>
-                <ul className="space-y-3">
-                  <li className="flex justify-between text-sm pb-2 border-b border-slate-50">
-                    <span className="font-medium text-slate-500">Dimanche:</span>
-                    <span className="font-bold text-slate-900">8h00 - Culte Dominical</span>
-                  </li>
-                  <li className="flex justify-between text-sm pb-2 border-b border-slate-50">
-                    <span className="font-medium text-slate-500">Mardi:</span>
-                    <span className="font-bold text-slate-900">17h30 - Enseignement</span>
-                  </li>
-                  <li className="flex justify-between text-sm">
-                    <span className="font-medium text-slate-500">Jeudi:</span>
-                    <span className="font-bold text-slate-900">17h30 - Prière</span>
-                  </li>
-                </ul>
               </div>
+
+              {/* Right column: Coordinates, Schedule & Quick Links */}
+              <aside className="lg:col-span-5 space-y-6">
+                {/* Coordonnées directes */}
+                <div className="rounded-xl border border-[#E6E0D6] bg-white p-6 space-y-5">
+                  <h2 className="text-[1.0625rem] font-bold text-[#1C1917]">Nos coordonnées</h2>
+
+                  <dl className="space-y-4 text-[14px]">
+                    <div className="flex items-start gap-3">
+                      <MapPin
+                        size={16}
+                        aria-hidden="true"
+                        className="text-[#C35100] shrink-0 mt-0.5"
+                      />
+                      <div>
+                        <dt className="text-[12px] font-semibold uppercase tracking-[0.08em] text-[#57534E]">
+                          Adresse
+                        </dt>
+                        <dd className="mt-0.5 text-[#1C1917] font-medium leading-snug">
+                          Temple de l'Église — Av. Zoao n°25, Q/ Matonge 1, Blvd Sendwe (Entrée
+                          hôtel Sendwe), Kinshasa, RD Congo · BP 6270
+                        </dd>
+                      </div>
+                    </div>
+
+                    <div className="flex items-start gap-3">
+                      <Phone
+                        size={16}
+                        aria-hidden="true"
+                        className="text-[#C35100] shrink-0 mt-0.5"
+                      />
+                      <div>
+                        <dt className="text-[12px] font-semibold uppercase tracking-[0.08em] text-[#57534E]">
+                          Téléphone
+                        </dt>
+                        <dd className="mt-0.5">
+                          <a
+                            href="tel:+243999951032"
+                            className="inline-flex items-center min-h-[44px] -my-2 font-semibold text-[#1C1917] hover:text-[#9A3412] transition-colors tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] focus-visible:ring-offset-2 rounded-sm"
+                          >
+                            +243 999 951 032
+                          </a>
+                        </dd>
+                      </div>
+                    </div>
+
+                    <div className="flex items-start gap-3">
+                      <Mail
+                        size={16}
+                        aria-hidden="true"
+                        className="text-[#C35100] shrink-0 mt-0.5"
+                      />
+                      <div>
+                        <dt className="text-[12px] font-semibold uppercase tracking-[0.08em] text-[#57534E]">
+                          E-mail
+                        </dt>
+                        <dd className="mt-0.5">
+                          <a
+                            href="mailto:contact@philamdt.church"
+                            className="inline-flex items-center min-h-[44px] -my-2 font-semibold text-[#9A3412] hover:text-[#1C1917] underline underline-offset-4 transition-colors break-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] focus-visible:ring-offset-2 rounded-sm"
+                          >
+                            contact@philamdt.church
+                          </a>
+                        </dd>
+                      </div>
+                    </div>
+                  </dl>
+                </div>
+
+                {/* Horaires des cultes */}
+                <div className="rounded-xl border border-[#E6E0D6] bg-white p-6 space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-[1.0625rem] font-bold text-[#1C1917] flex items-center gap-2">
+                      <Clock size={16} aria-hidden="true" className="text-[#C35100]" />
+                      <span>Horaires des cultes</span>
+                    </h2>
+                    <span className="text-[12px] font-medium text-[#57534E] tabular-nums">
+                      Kinshasa · GMT+1
+                    </span>
+                  </div>
+
+                  <ul className="divide-y divide-[#ECE7DF]">
+                    {WEEKLY_SCHEDULE.map((item) => (
+                      <li
+                        key={item.day}
+                        className="py-3 first:pt-1 last:pb-0 flex items-baseline justify-between gap-3 text-[14px]"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-semibold text-[#1C1917]">{item.day}</span>
+                          <span className="block text-[13px] text-[#57534E]">{item.title}</span>
+                        </div>
+                        <span className="font-semibold text-[#1C1917] tabular-nums whitespace-nowrap shrink-0">
+                          {item.hours}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                {/* Accès rapides */}
+                <div className="rounded-xl border border-[#E6E0D6] bg-white p-6 space-y-3">
+                  <h2 className="text-[1.0625rem] font-bold text-[#1C1917]">Besoin spécifique ?</h2>
+                  <nav aria-label="Accès rapides" className="divide-y divide-[#ECE7DF]">
+                    <Link
+                      href="/rendez-vous"
+                      className="flex items-center justify-between min-h-[44px] py-2 text-[14px] font-semibold text-[#1C1917] hover:text-[#9A3412] transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] focus-visible:ring-offset-2 rounded-md"
+                    >
+                      <span>Prendre un rendez-vous pastoral</span>
+                      <ArrowRight size={15} aria-hidden="true" className="text-[#57534E]" />
+                    </Link>
+                    <Link
+                      href="/intercession-priere"
+                      className="flex items-center justify-between min-h-[44px] py-2 text-[14px] font-semibold text-[#1C1917] hover:text-[#9A3412] transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] focus-visible:ring-offset-2 rounded-md"
+                    >
+                      <span>Déposer une requête de prière</span>
+                      <ArrowRight size={15} aria-hidden="true" className="text-[#57534E]" />
+                    </Link>
+                    <Link
+                      href="/agenda"
+                      className="flex items-center justify-between min-h-[44px] py-2 text-[14px] font-semibold text-[#1C1917] hover:text-[#9A3412] transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] focus-visible:ring-offset-2 rounded-md"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <CalendarDays size={15} aria-hidden="true" className="text-[#C35100]" />
+                        <span>Voir l'agenda complet</span>
+                      </span>
+                      <ArrowRight size={15} aria-hidden="true" className="text-[#57534E]" />
+                    </Link>
+                  </nav>
+                </div>
+              </aside>
             </div>
           </div>
+        </section>
 
-          {/* ── Carte Interactive ── */}
-          <div className="mt-20">
-            <h3 className="text-2xl font-bold font-serif mb-8">Nous trouver</h3>
-            <div className="relative h-[450px] rounded-3xl overflow-hidden shadow-2xl border-4 border-white group bg-slate-100">
-              <iframe
-                src="https://maps.google.com/maps?q=Phila%20Maison%20de%20Temoignages,%20Kinshasa&t=&z=16&ie=UTF8&iwloc=&output=embed"
-                className="absolute inset-0 w-full h-full border-0"
-                allowFullScreen={true}
-                loading="lazy"
-                referrerPolicy="no-referrer-when-downgrade"
-                title="Google Maps Phila Maison de Témoignages"
-              />
+        {/* 3. Map Section (white surface, clean header CTA outside iframe) */}
+        <section className="py-12 sm:py-16 bg-white border-t border-[#E6E0D6]">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[#ECE7DF]">
+              <div className="space-y-1.5">
+                <p className="text-[13px] font-semibold uppercase tracking-[0.14em] text-[#9A3412]">
+                  Localisation
+                </p>
+                <h2 className="text-[1.5rem] sm:text-[1.75rem] font-bold text-[#1C1917] leading-[1.2] tracking-[-0.015em]">
+                  Nous trouver à Matonge
+                </h2>
+                <p className="text-[15px] text-[#57534E]">
+                  Av. Zoao n°25, Q/ Matonge 1, Blvd Sendwe — Kinshasa, RD Congo.
+                </p>
+              </div>
+
               <a
                 href="https://maps.google.com/maps?q=Phila+Maison+de+Temoignages,+Kinshasa"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="absolute bottom-6 left-4 md:bottom-10 md:left-10 bg-white/95 backdrop-blur-md p-4 md:p-6 rounded-2xl shadow-2xl max-w-xs md:max-w-sm border border-slate-100 flex items-center gap-4 md:gap-6 hover:scale-[1.02] transition-transform cursor-pointer"
+                className="inline-flex items-center justify-center gap-2 self-start sm:self-auto min-h-[44px] px-4 rounded-lg border border-[#D6CEC2] bg-white text-[#1C1917] text-[14px] font-semibold hover:border-[#C35100] hover:text-[#9A3412] transition-colors whitespace-nowrap touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] focus-visible:ring-offset-2"
               >
-                <div className="w-12 h-12 md:w-14 md:h-14 rounded-full bg-primary flex items-center justify-center text-white shadow-xl animate-bounce shrink-0">
-                  <MapPin size={24} />
-                </div>
-                <div>
-                  <p className="font-black text-lg md:text-xl font-serif text-slate-900 leading-tight">
-                    Eglise Phila MDT
-                  </p>
-                  <p className="text-xs md:text-sm font-medium text-primary mt-0.5">
-                    Ouvrir dans Google Maps
-                  </p>
-                </div>
-                <ExternalLink
-                  size={18}
-                  className="text-slate-300 ml-auto shrink-0 hidden md:block"
-                />
+                <span>Ouvrir dans Google Maps</span>
+                <ExternalLink size={15} aria-hidden="true" />
               </a>
             </div>
+
+            <div className="relative aspect-[4/3] sm:aspect-auto sm:h-[400px] w-full overflow-hidden rounded-xl border border-[#E6E0D6] bg-[#EAE4DA]">
+              <iframe
+                src="https://maps.google.com/maps?q=Phila%20Maison%20de%20Temoignages,%20Kinshasa&t=&z=16&ie=UTF8&iwloc=&output=embed"
+                className="absolute inset-0 w-full h-full border-0"
+                allowFullScreen
+                loading="lazy"
+                referrerPolicy="no-referrer-when-downgrade"
+                title="Carte Google Maps — Phila Maison de Témoignages, Matonge, Kinshasa"
+              />
+            </div>
           </div>
-        </div>
+        </section>
       </div>
     </>
   )
 }
-
-/* ── Sous-composants ─────────────────────────────────────────────── */
-
-const DetailItem = ({
-  icon,
-  title,
-  desc,
-  sub,
-}: {
-  icon: React.ReactNode
-  title: string
-  desc: string
-  sub?: string
-}) => (
-  <div className="flex items-start gap-6 p-8 rounded-2xl bg-white border border-slate-100 shadow-sm hover:shadow-md transition-all group">
-    <div className="w-14 h-14 rounded-2xl bg-primary/10 text-primary flex items-center justify-center group-hover:bg-primary group-hover:text-white transition-all">
-      {icon}
-    </div>
-    <div className="space-y-1">
-      <h4 className="font-bold font-serif text-lg">{title}</h4>
-      <p className="text-slate-500 text-sm leading-relaxed">{desc}</p>
-      {sub && (
-        <p className="text-primary font-bold text-sm hover:underline cursor-pointer pt-1">{sub}</p>
-      )}
-    </div>
-  </div>
-)
-
-export default Contact

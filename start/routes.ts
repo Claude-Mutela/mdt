@@ -29,6 +29,13 @@ router.get('/we-offer', ({ response }) => response.redirect().status(301).toPath
 router
   .get('/ministries', [() => import('#controllers/ministries_controller'), 'index'])
   .as('ministries')
+router.get('/ministeres', ({ response }) => response.redirect().status(301).toPath('/ministries'))
+router.get('/ministries/:slug', ({ params, response }) =>
+  response
+    .redirect()
+    .status(301)
+    .toPath(`/ministeres/${encodeURIComponent(params.slug)}`)
+)
 router
   .get('/ministeres/:slug', [() => import('#controllers/ministries_controller'), 'show'])
   .as('ministeres.show')

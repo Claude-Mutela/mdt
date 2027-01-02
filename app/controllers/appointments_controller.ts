@@ -13,8 +13,10 @@ export default class AppointmentsController {
    * Passe la clé publique reCAPTCHA au composant React via Inertia.
    */
   async index({ inertia }: HttpContext) {
+    const todayIso = DateTime.now().setZone('Africa/Kinshasa').toISODate()!
     return inertia.render('rendez-vous', {
       recaptchaSiteKey: process.env.RECAPTCHA_SITE_KEY ?? '',
+      todayIso,
     })
   }
 
@@ -51,20 +53,39 @@ export default class AppointmentsController {
       ])
     }
 
+    // Construire la date calendaire dans le fuseau Africa/Kinshasa sans décalage UTC
+    const appointmentDate = DateTime.fromObject(
+      {
+        year: payload.appointmentDate.getFullYear(),
+        month: payload.appointmentDate.getMonth() + 1,
+        day: payload.appointmentDate.getDate(),
+      },
+      { zone: 'Africa/Kinshasa' }
+    )
+
+    const todayKinshasa = DateTime.now().setZone('Africa/Kinshasa').startOf('day')
+    if (appointmentDate.startOf('day') < todayKinshasa) {
+      throw new vineErrors.E_VALIDATION_ERROR([
+        {
+          field: 'appointmentDate',
+          message: "La date souhaitée ne peut pas être antérieure à aujourd'hui.",
+          rule: 'afterOrEqual',
+        },
+      ])
+    }
+
+    // Mapper le format de rendez-vous pour correspondre à l'enum de la base de données
+    // Enum en base : 'presentiel', 'en ligne'
+    // Valeurs du formulaire : 'presentiel', 'enligne', 'enligne_vocal'
+    let mappedFormat: 'presentiel' | 'en ligne' = 'presentiel'
+    if (payload.format === 'enligne' || payload.format === 'enligne_vocal') {
+      mappedFormat = 'en ligne'
+    }
+
+    let appointment: Appointment
     try {
-      // Formater la date souhaitée
-      const appointmentDate = DateTime.fromJSDate(payload.appointmentDate)
-
-      // Mapper le format de rendez-vous pour correspondre à l'enum de la base de données
-      // Enum en base : 'presentiel', 'en ligne'
-      // Valeurs du formulaire : 'presentiel', 'enligne', 'enligne_vocal'
-      let mappedFormat: 'presentiel' | 'en ligne' = 'presentiel'
-      if (payload.format === 'enligne' || payload.format === 'enligne_vocal') {
-        mappedFormat = 'en ligne'
-      }
-
       // Créer la demande de rendez-vous (statut par défaut : pending / en attente)
-      const appointment = await Appointment.create({
+      appointment = await Appointment.create({
         lastName: payload.lastName,
         firstName: payload.firstName,
         phone: payload.phone,
@@ -75,18 +96,28 @@ export default class AppointmentsController {
         appointmentTime: payload.appointmentTime,
         status: 'pending',
       })
+    } catch (error) {
+      console.error('[AppointmentsController] Erreur lors de la création du rendez-vous:', error)
+      session.flash(
+        'error',
+        "Une erreur est survenue lors de l'enregistrement de votre demande. Veuillez réessayer."
+      )
+      return response.redirect().back()
+    }
 
-      // Formater le format de manière lisible pour les e-mails
-      const prettyFormat =
-        payload.format === 'presentiel'
-          ? 'Présentiel'
-          : payload.format === 'enligne'
-            ? 'En ligne (Appel vidéo)'
-            : 'En ligne (Appel vocal)'
+    // Formater le format de manière lisible pour les e-mails
+    const prettyFormat =
+      payload.format === 'presentiel'
+        ? 'Présentiel'
+        : payload.format === 'enligne'
+          ? 'En ligne (Appel vidéo)'
+          : 'En ligne (Appel vocal)'
 
-      const dateStr = appointmentDate.toFormat('dd/MM/yyyy')
+    const dateStr = appointmentDate.toFormat('dd/MM/yyyy')
 
-      // 1. Envoyer un e-mail de notification au secrétariat
+    // Envoi des e-mails isolé : un échec Brevo ne doit pas annuler l'enregistrement ni provoquer de doublon
+    let confirmationEmailSent = false
+    try {
       await BrevoService.sendAppointmentRequestToSecretariat(
         appointment.firstName,
         appointment.lastName,
@@ -98,7 +129,6 @@ export default class AppointmentsController {
         appointment.appointmentTime
       )
 
-      // 2. Envoyer un e-mail de confirmation de réception au client si un e-mail a été renseigné
       if (appointment.email) {
         await BrevoService.sendReceptionConfirmation(
           appointment.email,
@@ -109,22 +139,24 @@ export default class AppointmentsController {
           dateStr,
           appointment.appointmentTime
         )
-
-        session.flash(
-          'success',
-          'Votre demande de rendez-vous a été envoyée avec succès. Un e-mail de confirmation de réception vous a été envoyé.'
-        )
-      } else {
-        session.flash(
-          'success',
-          'Votre demande de rendez-vous a été envoyée avec succès. Notre secrétariat vous contactera très prochainement.'
-        )
+        confirmationEmailSent = true
       }
-    } catch (error) {
-      console.error('[AppointmentsController] Erreur lors de la création du rendez-vous:', error)
+    } catch (mailError) {
+      console.error(
+        "[AppointmentsController] Rendez-vous enregistré mais échec de l'envoi d'e-mail:",
+        mailError
+      )
+    }
+
+    if (confirmationEmailSent) {
       session.flash(
-        'error',
-        "Une erreur est survenue lors de l'enregistrement de votre demande. Veuillez réessayer."
+        'success',
+        'Votre demande de rendez-vous a été envoyée avec succès. Un e-mail de confirmation de réception vous a été envoyé.'
+      )
+    } else {
+      session.flash(
+        'success',
+        'Votre demande de rendez-vous a été envoyée avec succès. Notre secrétariat vous contactera très prochainement.'
       )
     }
 

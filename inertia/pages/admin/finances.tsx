@@ -1,25 +1,27 @@
-import { Head, useForm, router } from '@inertiajs/react'
-import { useState, useMemo, useEffect } from 'react'
+import { Head, router, useForm } from '@inertiajs/react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import AdminLayout from '../../layouts/admin'
+import AdminModal from '../../components/AdminModal'
 import FinanceReportPrint from '../../components/FinanceReportPrint'
 import Pagination from '../../components/Pagination'
+import { formatFrenchDate } from '~/utils/media'
 import {
-  Plus,
-  Minus,
-  Search,
-  Filter,
-  Pencil,
-  Trash2,
-  X,
-  Check,
-  Printer,
-  Coins,
-  TrendingUp,
-  TrendingDown,
-  Scale,
-  Calendar,
   AlertCircle,
+  Calendar,
+  Check,
+  Coins,
+  Loader2,
+  Minus,
+  Pencil,
+  Plus,
+  Printer,
+  Scale,
+  Search,
   Tag,
+  Trash2,
+  TrendingDown,
+  TrendingUp,
+  X,
 } from 'lucide-react'
 
 interface Operation {
@@ -46,8 +48,8 @@ interface AdminFinancesProps {
 }
 
 type PeriodFilter = 'today' | 'week' | 'month' | 'year' | 'all'
+type RptFilter = 'today' | 'week' | 'month-year' | 'year'
 
-// Noms des mois en français pour l'affichage
 const MOIS_FR_LONG = [
   'Janvier',
   'Février',
@@ -66,19 +68,50 @@ const MOIS_FR_LONG = [
 const DEVISES = ['USD', 'CDF', 'EUR'] as const
 
 const MOYENS_PAIEMENT = [
-  'espèce',
-  'chèque',
-  'virement bancaire',
-  'mobile money',
-  'terminal',
-  'FlexPay',
+  { value: 'espèce', label: 'Espèces' },
+  { value: 'chèque', label: 'Chèque' },
+  { value: 'virement bancaire', label: 'Virement bancaire' },
+  { value: 'mobile money', label: 'Mobile Money' },
+  { value: 'terminal', label: 'Terminal (TPE)' },
+  { value: 'FlexPay', label: 'FlexPay' },
 ] as const
+
+const MOYEN_LABELS: Record<string, string> = Object.fromEntries(
+  MOYENS_PAIEMENT.map((mp) => [mp.value, mp.label])
+)
+
+function getLocalIsoToday(): string {
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+}
+
+function formatCurrency(val: number, devise: 'USD' | 'CDF' | 'EUR'): string {
+  const sign = val < 0 ? '−\u00A0' : ''
+  const formatted = Math.abs(val).toLocaleString('fr-FR', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  })
+  if (devise === 'USD') return `${sign}$\u00A0${formatted}`
+  if (devise === 'EUR') return `${sign}${formatted}\u00A0€`
+  return `${sign}${formatted}\u00A0FC`
+}
+
+function getFieldClass(hasError?: string): string {
+  return `w-full min-h-[44px] rounded-lg border px-3.5 py-2 text-[14px] text-[#F4F4F5] placeholder:text-[#8B93A7] bg-[#0F1115] transition-colors focus-visible:outline-none focus-visible:ring-2 ${
+    hasError
+      ? 'border-[#F87171] focus-visible:ring-[#F87171]/40'
+      : 'border-[#2E3442] focus:border-[#E06514] focus-visible:ring-[#E06514]/40'
+  }`
+}
 
 export default function AdminFinances({
   operations = [],
   categories = [],
   exchangeRates: initialRates = { CDF: 2800, EUR: 1.08 },
 }: AdminFinancesProps) {
+  const uid = useId()
+  const opFormId = `${uid}-operation-form`
+
   const [search, setSearch] = useState('')
   const [period, setPeriod] = useState<PeriodFilter>('month')
   const [selectedTypeFilter, setSelectedTypeFilter] = useState<'tous' | 'entrée' | 'sortie'>('tous')
@@ -87,77 +120,102 @@ export default function AdminFinances({
     'encaisser' | 'decaisser' | 'edit' | 'delete' | 'categories' | 'rapport' | null
   >(null)
   const [selectedOp, setSelectedOp] = useState<Operation | null>(null)
+  const [isDeletingOp, setIsDeletingOp] = useState(false)
 
   const [currentPage, setCurrentPage] = useState(1)
   const perPage = 8
+  const printTimerRef = useRef<number | null>(null)
 
-  // Synchronisation locale du taux de change courant
-  const [rates, setRates] = useState(initialRates)
   useEffect(() => {
-    setRates(initialRates)
-  }, [initialRates])
+    return () => {
+      if (printTimerRef.current !== null) {
+        window.clearTimeout(printTimerRef.current)
+      }
+    }
+  }, [])
 
-  // ── États pour la modale de rapport PDF ──────────────────────────────────
-  // Type de filtre du rapport
-  type RptFilter = 'today' | 'week' | 'month-year' | 'year'
+  // Taux de change journalier (chaînes brutes pendant la saisie décimale)
+  const [rateInputs, setRateInputs] = useState({
+    CDF: String(initialRates.CDF),
+    EUR: String(initialRates.EUR),
+  })
+  useEffect(() => {
+    setRateInputs({
+      CDF: String(initialRates.CDF),
+      EUR: String(initialRates.EUR),
+    })
+  }, [initialRates.CDF, initialRates.EUR])
+
+  const rates = useMemo(() => {
+    const parsedCdf = Number(rateInputs.CDF.replace(',', '.'))
+    const parsedEur = Number(rateInputs.EUR.replace(',', '.'))
+    return {
+      CDF: Number.isFinite(parsedCdf) && parsedCdf > 0 ? parsedCdf : initialRates.CDF,
+      EUR: Number.isFinite(parsedEur) && parsedEur > 0 ? parsedEur : initialRates.EUR,
+    }
+  }, [rateInputs.CDF, rateInputs.EUR, initialRates.CDF, initialRates.EUR])
+
+  // Rapport PDF
   const [rptFilter, setRptFilter] = useState<RptFilter>('month-year')
+  const [rptApplyActiveFilters, setRptApplyActiveFilters] = useState(false)
 
-  // Années disponibles extraites des opérations (desc)
   const availableYears = useMemo(() => {
-    const years = new Set(operations.map((op) => Number(op.date.split('-')[0])))
+    const years = new Set(
+      operations
+        .map((op) => Number(op.date.split('-')[0]))
+        .filter((y) => Number.isFinite(y) && y > 1999)
+    )
     return Array.from(years).sort((a, b) => b - a)
   }, [operations])
 
+  const availableYearsKey = availableYears.join(',')
   const currentYear = new Date().getFullYear()
   const [rptYear, setRptYear] = useState<number>(availableYears[0] ?? currentYear)
 
-  // Mois disponibles pour l'année sélectionnée
   const availableMonths = useMemo(() => {
     const months = new Set(
       operations
         .filter((op) => Number(op.date.split('-')[0]) === rptYear)
         .map((op) => Number(op.date.split('-')[1]))
+        .filter((m) => m >= 1 && m <= 12)
     )
     return Array.from(months).sort((a, b) => a - b)
   }, [operations, rptYear])
 
-  // Mois sélectionné : null = toute l'année
   const [rptMonth, setRptMonth] = useState<number | null>(null)
 
-  // Quand l'année change, réinitialiser le mois
   useEffect(() => {
     setRptMonth(null)
   }, [rptYear])
 
-  // Quand les années disponibles changent (chargement initial), caler sur la première
   useEffect(() => {
-    if (availableYears.length > 0) {
+    if (availableYears.length > 0 && !availableYears.includes(rptYear)) {
       setRptYear(availableYears[0])
     }
-  }, [availableYears.join(',')])
+  }, [availableYearsKey, availableYears, rptYear])
 
-  // Formulaire d'opérations financières
   const operationForm = useForm({
     date: '',
-    montant: 0,
+    montant: '',
     devise: 'USD' as 'USD' | 'CDF' | 'EUR',
     type: 'entrée' as 'entrée' | 'sortie',
     financeCategoryId: '' as string | number,
     description: '',
-    moyenPaiement: 'espèce' as any,
+    moyenPaiement: 'espèce' as string,
   })
 
-  // Formulaire de création de nature d'opération
   const categoryForm = useForm({
     name: '',
     type: 'entrée' as 'entrée' | 'sortie',
   })
 
-  // États locaux pour la modification des catégories (Natures d'opérations)
   const [editingCategoryId, setEditingCategoryId] = useState<number | null>(null)
   const [editingCategoryName, setEditingCategoryName] = useState('')
+  const [editingCategoryError, setEditingCategoryError] = useState<string | null>(null)
+  const [updatingCatId, setUpdatingCatId] = useState<number | null>(null)
+  const [confirmDeleteCatId, setConfirmDeleteCatId] = useState<number | null>(null)
+  const [deletingCatId, setDeletingCatId] = useState<number | null>(null)
 
-  // Groupement des catégories par type pour l'affichage
   const categoriesEntree = useMemo(
     () => categories.filter((c) => c.type === 'entrée'),
     [categories]
@@ -167,67 +225,52 @@ export default function AdminFinances({
     [categories]
   )
 
-  // Filtrage local pour les filtres rapides de l'interface
   const filteredOperations = useMemo(() => {
-    // Construction robuste de la date locale (évite les décalages UTC/timezone)
-    // new Date() en UTC peut décaler la date si on est en soirée (ex: +02:00 → UTC -1 jour)
     const now = new Date()
     const yyyy = now.getFullYear()
-    const mm = String(now.getMonth() + 1).padStart(2, '0')
-    const dd = String(now.getDate()).padStart(2, '0')
-    const todayISO = `${yyyy}-${mm}-${dd}` // YYYY-MM-DD local, sans dépendance à la locale
-    const currentYear = yyyy
+    const todayISO = getLocalIsoToday()
     const currentMonth = now.getMonth()
+    const q = search.trim().toLowerCase()
 
     return operations.filter((op) => {
-      // 1. Filtre par période
-      // op.date est une chaîne YYYY-MM-DD venant de la base
       let matchPeriod = true
 
       if (period === 'today') {
-        // Comparaison directe de chaînes YYYY-MM-DD (fiable, sans parsing)
         matchPeriod = op.date === todayISO
       } else if (period === 'week') {
-        // Parse YYYY-MM-DD manuellement pour éviter le décalage UTC de new Date("YYYY-MM-DD")
         const [opY, opM, opD] = op.date.split('-').map(Number)
-        const opMidnight = new Date(opY, opM - 1, opD) // date locale, pas UTC
+        const opMidnight = new Date(opY, opM - 1, opD)
         const todayMidnight = new Date(yyyy, now.getMonth(), now.getDate())
-        const diffMs = todayMidnight.getTime() - opMidnight.getTime()
-        const diffDays = Math.round(diffMs / (1000 * 60 * 60 * 24))
-        matchPeriod = diffDays >= 0 && diffDays <= 7
+        const diffDays = Math.round((todayMidnight.getTime() - opMidnight.getTime()) / 86400000)
+        matchPeriod = diffDays >= 0 && diffDays <= 6
       } else if (period === 'month') {
-        // Parse YYYY-MM-DD manuellement
         const [opY, opM] = op.date.split('-').map(Number)
-        matchPeriod = opY === currentYear && opM - 1 === currentMonth
+        matchPeriod = opY === yyyy && opM - 1 === currentMonth
       } else if (period === 'year') {
         const [opY] = op.date.split('-').map(Number)
-        matchPeriod = opY === currentYear
+        matchPeriod = opY === yyyy
       }
 
-      // 2. Filtre par barre de recherche
       const matchSearch =
-        op.description.toLowerCase().includes(search.toLowerCase()) ||
-        op.categorie.toLowerCase().includes(search.toLowerCase()) ||
-        op.montant.toString().includes(search)
+        !q ||
+        (op.description || '').toLowerCase().includes(q) ||
+        (op.categorie || '').toLowerCase().includes(q) ||
+        String(op.montant).includes(search.trim())
 
-      // 3. Filtre par flux (Entrée / Sortie)
       const matchType = selectedTypeFilter === 'tous' || op.type === selectedTypeFilter
-
-      // 4. Filtre par moyen de paiement
       const matchMoyen = selectedMoyenFilter === 'tous' || op.moyen_paiement === selectedMoyenFilter
 
       return matchPeriod && matchSearch && matchType && matchMoyen
     })
   }, [operations, period, search, selectedTypeFilter, selectedMoyenFilter])
 
-  // Calcul des statistiques
   const stats = useMemo(() => {
-    let entreesUSD = 0,
-      entreesCDF = 0,
-      entreesEUR = 0
-    let sortiesUSD = 0,
-      sortiesCDF = 0,
-      sortiesEUR = 0
+    let entreesUSD = 0
+    let entreesCDF = 0
+    let entreesEUR = 0
+    let sortiesUSD = 0
+    let sortiesCDF = 0
+    let sortiesEUR = 0
 
     filteredOperations.forEach((op) => {
       if (op.type === 'entrée') {
@@ -243,11 +286,8 @@ export default function AdminFinances({
 
     const totalEntreesEquivalent =
       entreesUSD + (rates.CDF > 0 ? entreesCDF / rates.CDF : 0) + entreesEUR * rates.EUR
-
     const totalSortiesEquivalent =
       sortiesUSD + (rates.CDF > 0 ? sortiesCDF / rates.CDF : 0) + sortiesEUR * rates.EUR
-
-    const soldeEquivalent = totalEntreesEquivalent - totalSortiesEquivalent
 
     return {
       entrees: {
@@ -263,7 +303,7 @@ export default function AdminFinances({
         EUR: sortiesEUR,
       },
       solde: {
-        equivalent: soldeEquivalent,
+        equivalent: totalEntreesEquivalent - totalSortiesEquivalent,
         USD: entreesUSD - sortiesUSD,
         CDF: entreesCDF - sortiesCDF,
         EUR: entreesEUR - sortiesEUR,
@@ -271,98 +311,111 @@ export default function AdminFinances({
     }
   }, [filteredOperations, rates])
 
-  // Pagination locale
   const total = filteredOperations.length
-  const lastPage = Math.ceil(total / perPage)
+  const lastPage = Math.max(1, Math.ceil(total / perPage))
+  const safeCurrentPage = Math.min(currentPage, lastPage)
   const paginatedData = useMemo(() => {
-    const start = (currentPage - 1) * perPage
+    const start = (safeCurrentPage - 1) * perPage
     return filteredOperations.slice(start, start + perPage)
-  }, [filteredOperations, currentPage])
+  }, [filteredOperations, safeCurrentPage])
 
   const paginationMeta = {
     total,
     perPage,
-    currentPage,
+    currentPage: safeCurrentPage,
     lastPage,
     firstPage: 1,
   }
 
-  // Fonctions d'ouverture des formulaires
-  const openEncaisser = () => {
-    const defaultCat = categoriesEntree[0]
-    const todayStr = new Date().toLocaleDateString('en-CA')
+  function closeModal() {
+    setModal(null)
+    setSelectedOp(null)
+    setEditingCategoryId(null)
+    setEditingCategoryName('')
+    setEditingCategoryError(null)
+    setConfirmDeleteCatId(null)
+    operationForm.clearErrors()
+    categoryForm.clearErrors()
+  }
 
-    operationForm.reset()
+  function openEncaisser() {
+    const defaultCat = categoriesEntree[0]
     operationForm.clearErrors()
     operationForm.setData({
-      date: todayStr,
-      montant: 0,
+      date: getLocalIsoToday(),
+      montant: '',
       devise: 'USD',
       type: 'entrée',
       financeCategoryId: defaultCat ? defaultCat.id : '',
       description: '',
       moyenPaiement: 'espèce',
     })
+    setSelectedOp(null)
     setModal('encaisser')
   }
 
-  const openDecaisser = () => {
+  function openDecaisser() {
     const defaultCat = categoriesSortie[0]
-    const todayStr = new Date().toLocaleDateString('en-CA')
-
-    operationForm.reset()
     operationForm.clearErrors()
     operationForm.setData({
-      date: todayStr,
-      montant: 0,
+      date: getLocalIsoToday(),
+      montant: '',
       devise: 'USD',
       type: 'sortie',
       financeCategoryId: defaultCat ? defaultCat.id : '',
       description: '',
       moyenPaiement: 'espèce',
     })
+    setSelectedOp(null)
     setModal('decaisser')
   }
 
-  const openEdit = (op: Operation) => {
-    const category = categories.find((c) => c.name === op.categorie)
-
-    operationForm.reset()
+  function openEdit(op: Operation) {
+    const category = categories.find((c) => c.name === op.categorie && c.type === op.type)
     operationForm.clearErrors()
     operationForm.setData({
-      date: op.date,
-      montant: op.montant,
+      date: op.date ? op.date.split('T')[0] : getLocalIsoToday(),
+      montant: String(op.montant),
       devise: op.devise,
       type: op.type,
       financeCategoryId: category ? category.id : '',
       description: op.description,
-      moyenPaiement: op.moyen_paiement as any,
+      moyenPaiement: op.moyen_paiement,
     })
     setSelectedOp(op)
     setModal('edit')
   }
 
-  const openDelete = (op: Operation) => {
+  function openDelete(op: Operation) {
     setSelectedOp(op)
     setModal('delete')
   }
 
-  const closeModal = () => {
-    setModal(null)
-    setSelectedOp(null)
-  }
-
-  // Traitement d'envoi du formulaire d'opération
-  const handleSave = (e: React.FormEvent) => {
+  function handleSave(e: React.FormEvent) {
     e.preventDefault()
-    if (operationForm.data.montant <= 0) {
-      alert('Veuillez entrer un montant valide supérieur à 0')
-      return
+    if (operationForm.processing) return
+    operationForm.clearErrors()
+
+    const parsedMontant = Number(String(operationForm.data.montant).replace(',', '.'))
+    let hasClientError = false
+    if (!Number.isFinite(parsedMontant) || parsedMontant <= 0) {
+      operationForm.setError('montant', 'Veuillez saisir un montant supérieur à 0.')
+      hasClientError = true
     }
     if (!operationForm.data.financeCategoryId) {
-      alert('Veuillez sélectionner une catégorie')
-      return
+      operationForm.setError('financeCategoryId', 'Veuillez sélectionner une nature.')
+      hasClientError = true
     }
+    if (operationForm.data.description.trim().length < 3) {
+      operationForm.setError('description', 'La description doit contenir au moins 3 caractères.')
+      hasClientError = true
+    }
+    if (hasClientError) return
+
+    operationForm.transform((data) => ({
+      ...data,
+      montant: parsedMontant,
+    }))
 
     if (modal === 'encaisser' || modal === 'decaisser') {
       operationForm.post('/admin/finances/operations', {
@@ -373,65 +426,89 @@ export default function AdminFinances({
       })
     } else if (modal === 'edit' && selectedOp) {
       operationForm.put(`/admin/finances/operations/${selectedOp.id}`, {
-        onSuccess: () => {
-          closeModal()
-        },
+        onSuccess: () => closeModal(),
       })
     }
   }
 
-  // Suppression d'opération
-  const handleDelete = () => {
-    if (selectedOp) {
-      router.delete(`/admin/finances/operations/${selectedOp.id}`, {
-        onSuccess: () => {
-          closeModal()
-          setCurrentPage(1)
-        },
-      })
-    }
+  function handleDelete() {
+    if (!selectedOp || isDeletingOp) return
+    setIsDeletingOp(true)
+    router.delete(`/admin/finances/operations/${selectedOp.id}`, {
+      onSuccess: () => {
+        closeModal()
+        setCurrentPage(1)
+      },
+      onFinish: () => setIsDeletingOp(false),
+    })
   }
 
-  // Ouvre la modale de configuration du rapport
-  const handlePrint = () => setModal('rapport')
+  const hasNonDefaultJournalFilters =
+    selectedTypeFilter !== 'tous' || selectedMoyenFilter !== 'tous'
 
-  // Calcule les opérations filtrées selon les critères du rapport PDF
+  const reportActiveFiltersLabel = useMemo(() => {
+    if (!rptApplyActiveFilters || !hasNonDefaultJournalFilters) return undefined
+    const parts: string[] = []
+    if (selectedTypeFilter !== 'tous') {
+      parts.push(selectedTypeFilter === 'entrée' ? 'Entrées uniquement' : 'Sorties uniquement')
+    }
+    if (selectedMoyenFilter !== 'tous') {
+      parts.push(`Moyen : ${MOYEN_LABELS[selectedMoyenFilter] ?? selectedMoyenFilter}`)
+    }
+    return parts.join(' · ')
+  }, [rptApplyActiveFilters, hasNonDefaultJournalFilters, selectedTypeFilter, selectedMoyenFilter])
+
   const reportOperations = useMemo(() => {
     const now = new Date()
     const yyyy = now.getFullYear()
-    const todayStr = `${yyyy}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+    const todayStr = getLocalIsoToday()
 
     return operations.filter((op) => {
-      const [opY, opM] = op.date.split('-').map(Number)
+      const [opY, opM, opD] = op.date.split('-').map(Number)
 
+      let matchPeriod = true
       if (rptFilter === 'today') {
-        return op.date === todayStr
+        matchPeriod = op.date === todayStr
       } else if (rptFilter === 'week') {
-        const opMidnight = new Date(opY, opM - 1, Number(op.date.split('-')[2]))
+        const opMidnight = new Date(opY, opM - 1, opD)
         const todayMidnight = new Date(yyyy, now.getMonth(), now.getDate())
         const diffDays = Math.round((todayMidnight.getTime() - opMidnight.getTime()) / 86400000)
-        return diffDays >= 0 && diffDays <= 7
+        matchPeriod = diffDays >= 0 && diffDays <= 6
       } else if (rptFilter === 'month-year') {
-        if (rptMonth === null) {
-          // Toute l'année sélectionnée
-          return opY === rptYear
-        }
-        return opY === rptYear && opM === rptMonth
+        matchPeriod = rptMonth === null ? opY === rptYear : opY === rptYear && opM === rptMonth
       } else if (rptFilter === 'year') {
-        return opY === rptYear
+        matchPeriod = opY === rptYear
       }
+
+      if (!matchPeriod) return false
+
+      if (rptApplyActiveFilters) {
+        if (selectedTypeFilter !== 'tous' && op.type !== selectedTypeFilter) return false
+        if (selectedMoyenFilter !== 'tous' && op.moyen_paiement !== selectedMoyenFilter) {
+          return false
+        }
+      }
+
       return true
     })
-  }, [operations, rptFilter, rptYear, rptMonth])
+  }, [
+    operations,
+    rptFilter,
+    rptYear,
+    rptMonth,
+    rptApplyActiveFilters,
+    selectedTypeFilter,
+    selectedMoyenFilter,
+  ])
 
-  // Statistiques calculées pour le rapport PDF
   const reportStats = useMemo(() => {
-    let entreesUSD = 0,
-      entreesCDF = 0,
-      entreesEUR = 0
-    let sortiesUSD = 0,
-      sortiesCDF = 0,
-      sortiesEUR = 0
+    let entreesUSD = 0
+    let entreesCDF = 0
+    let entreesEUR = 0
+    let sortiesUSD = 0
+    let sortiesCDF = 0
+    let sortiesEUR = 0
+
     reportOperations.forEach((op) => {
       if (op.type === 'entrée') {
         if (op.devise === 'USD') entreesUSD += op.montant
@@ -443,6 +520,7 @@ export default function AdminFinances({
         else sortiesEUR += op.montant
       }
     })
+
     const totE = entreesUSD + (rates.CDF > 0 ? entreesCDF / rates.CDF : 0) + entreesEUR * rates.EUR
     const totS = sortiesUSD + (rates.CDF > 0 ? sortiesCDF / rates.CDF : 0) + sortiesEUR * rates.EUR
     return {
@@ -457,110 +535,112 @@ export default function AdminFinances({
     }
   }, [reportOperations, rates])
 
-  // Libellé lisible de la période du rapport
   const reportPeriodLabel = useMemo(() => {
     const now = new Date()
     if (rptFilter === 'today') {
-      const d = now.getDate(),
-        m = now.getMonth(),
-        y = now.getFullYear()
-      return `${String(d).padStart(2, '0')} ${MOIS_FR_LONG[m]} ${y}`
+      return `${String(now.getDate()).padStart(2, '0')} ${MOIS_FR_LONG[now.getMonth()]} ${now.getFullYear()}`
     }
     if (rptFilter === 'week') return '7 derniers jours'
     if (rptFilter === 'month-year') {
       if (rptMonth === null) return `Toute l'année ${rptYear}`
       return `${MOIS_FR_LONG[rptMonth - 1]} ${rptYear}`
     }
-    if (rptFilter === 'year') return `Année ${rptYear}`
-    return ''
+    return `Année ${rptYear}`
   }, [rptFilter, rptYear, rptMonth])
 
-  // Déclenche l'impression après fermeture de la modale
-  const launchPrint = () => {
+  function launchPrint() {
     setModal(null)
-    // Laisser le DOM se mettre à jour avant d'imprimer
-    setTimeout(() => window.print(), 150)
+    if (printTimerRef.current !== null) {
+      window.clearTimeout(printTimerRef.current)
+    }
+    printTimerRef.current = window.setTimeout(() => {
+      printTimerRef.current = null
+      window.print()
+    }, 150)
   }
 
-  // Ajout de catégorie
-  const handleAddCategory = (e: React.FormEvent) => {
+  function handleAddCategory(e: React.FormEvent) {
     e.preventDefault()
-    if (!categoryForm.data.name.trim()) return
-
+    if (categoryForm.processing || categoryForm.data.name.trim().length < 2) return
     categoryForm.post('/admin/finances/categories', {
       preserveScroll: true,
       onSuccess: () => {
         categoryForm.reset('name')
+        categoryForm.clearErrors()
       },
     })
   }
 
-  // Lancement de l'édition en ligne d'une catégorie
-  const startEditingCategory = (id: number, currentName: string) => {
+  function startEditingCategory(id: number, currentName: string) {
+    setConfirmDeleteCatId(null)
+    setEditingCategoryError(null)
     setEditingCategoryId(id)
     setEditingCategoryName(currentName)
   }
 
-  // Sauvegarde de l'édition d'une catégorie
-  const handleUpdateCategory = (id: number, type: 'entrée' | 'sortie') => {
-    const nameTrimmed = editingCategoryName.trim()
-    if (!nameTrimmed) return
+  function cancelEditingCategory() {
+    setEditingCategoryId(null)
+    setEditingCategoryName('')
+    setEditingCategoryError(null)
+  }
 
+  function handleUpdateCategory(id: number, type: 'entrée' | 'sortie') {
+    if (updatingCatId !== null) return
+    const nameTrimmed = editingCategoryName.trim()
+    if (nameTrimmed.length < 2) {
+      setEditingCategoryError('Le nom doit contenir au moins 2 caractères.')
+      return
+    }
+    setEditingCategoryError(null)
+    setUpdatingCatId(id)
     router.put(
       `/admin/finances/categories/${id}`,
+      { name: nameTrimmed, type },
       {
-        name: nameTrimmed,
-        type: type,
+        preserveScroll: true,
+        onSuccess: () => cancelEditingCategory(),
+        onError: (errs) =>
+          setEditingCategoryError(errs.name || 'Impossible de renommer cette nature.'),
+        onFinish: () => setUpdatingCatId(null),
+      }
+    )
+  }
+
+  function confirmDeleteCategory(id: number) {
+    if (deletingCatId !== null) return
+    setDeletingCatId(id)
+    router.delete(`/admin/finances/categories/${id}`, {
+      preserveScroll: true,
+      onFinish: () => {
+        setDeletingCatId(null)
+        setConfirmDeleteCatId(null)
       },
-      {
-        preserveScroll: true,
-        onSuccess: () => {
-          setEditingCategoryId(null)
-          setEditingCategoryName('')
-        },
-      }
-    )
+    })
   }
 
-  // Suppression de catégorie
-  const handleDeleteCategory = (id: number) => {
-    if (confirm("Voulez-vous vraiment supprimer cette nature d'opération ?")) {
-      router.delete(`/admin/finances/categories/${id}`, {
-        preserveScroll: true,
+  function commitExchangeRates() {
+    const cdf = Number(rateInputs.CDF.replace(',', '.'))
+    const eur = Number(rateInputs.EUR.replace(',', '.'))
+    if (!Number.isFinite(cdf) || !Number.isFinite(eur) || cdf <= 0 || eur <= 0) {
+      setRateInputs({
+        CDF: String(initialRates.CDF),
+        EUR: String(initialRates.EUR),
       })
+      return
     }
+    setRateInputs({ CDF: String(cdf), EUR: String(eur) })
+    if (cdf === initialRates.CDF && eur === initialRates.EUR) return
+    router.post('/admin/finances/rates', { CDF: cdf, EUR: eur }, { preserveScroll: true })
   }
 
-  // Sauvegarde des taux de change lors du blur (taux journalier d'aujourd'hui)
-  const saveExchangeRates = (cdf: number, eur: number) => {
-    router.post(
-      '/admin/finances/rates',
-      { CDF: cdf, EUR: eur },
-      {
-        preserveScroll: true,
-      }
-    )
-  }
-
-  const formatCurrency = (val: number, devise: 'USD' | 'CDF' | 'EUR') => {
-    if (devise === 'USD') return `$${val.toLocaleString('fr-FR')}`
-    if (devise === 'EUR') return `${val.toLocaleString('fr-FR')} €`
-    return `${val.toLocaleString('fr-FR')} CDF`
-  }
-
-  const inputClass = (err?: string) =>
-    `w-full px-4 py-2.5 bg-slate-800 border ${err ? 'border-red-500' : 'border-slate-700'} rounded-xl text-xs text-white focus:outline-none focus:border-primary transition-all`
+  const hasActiveFilters = Boolean(
+    search || selectedTypeFilter !== 'tous' || selectedMoyenFilter !== 'tous'
+  )
 
   return (
     <>
-      <Head title="Finances — Administration Phila MDT" />
+      <Head title="Finances — Admin Phila MDT" />
       <style>{`
-        @media print {
-          body * { visibility: hidden; }
-          .print-section, .print-section * { visibility: visible; }
-          .print-section { position: absolute; left: 0; top: 0; width: 100%; }
-          .no-print { display: none !important; }
-        }
         .rate-input::-webkit-outer-spin-button,
         .rate-input::-webkit-inner-spin-button {
           -webkit-appearance: none;
@@ -571,1046 +651,1245 @@ export default function AdminFinances({
         }
       `}</style>
 
-      <AdminLayout title="Gestion des Finances">
-        {/* ── Entête & Filtres temporels ── */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6 no-print">
-          <div>
-            <h2 className="text-white text-lg font-bold">Tableau de bord financier</h2>
-            <p className="text-slate-400 text-xs mt-0.5">
-              Pilotez les entrées, sorties et budgets de l'église
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex bg-slate-900 border border-slate-800 rounded-xl p-1 shrink-0">
-              {(['today', 'week', 'month', 'year', 'all'] as const).map((p) => {
-                const labels: Record<PeriodFilter, string> = {
-                  today: "Aujourd'hui",
-                  week: 'Semaine',
-                  month: 'Mois',
-                  year: 'Année',
-                  all: 'Tout',
-                }
-                return (
+      <AdminLayout title="Gestion des finances">
+        <div className="space-y-6 [color-scheme:dark]">
+          {/* ── Barre de pilotage : période, taux & rapport PDF ── */}
+          <div className="rounded-xl border border-[#262B36] bg-[#161920] p-3.5 sm:p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                role="group"
+                aria-label="Période d'analyse"
+                className="inline-flex flex-wrap items-center rounded-lg border border-[#2E3442] bg-[#0F1115] p-1 gap-1"
+              >
+                {(
+                  [
+                    { id: 'today', label: "Aujourd'hui" },
+                    { id: 'week', label: 'Semaine' },
+                    { id: 'month', label: 'Mois' },
+                    { id: 'year', label: 'Année' },
+                    { id: 'all', label: 'Tout' },
+                  ] as const
+                ).map((p) => (
                   <button
-                    key={p}
+                    key={p.id}
+                    type="button"
+                    aria-pressed={period === p.id}
                     onClick={() => {
-                      setPeriod(p)
+                      setPeriod(p.id)
                       setCurrentPage(1)
                     }}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                      period === p
-                        ? 'bg-primary text-white shadow-md shadow-primary/20'
-                        : 'text-slate-400 hover:text-white'
+                    className={`min-h-[36px] px-3 rounded-md text-[13px] font-medium cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514] ${
+                      period === p.id
+                        ? 'bg-[#C35100] text-white font-semibold'
+                        : 'text-[#B5BCCB] hover:text-white hover:bg-[#1E232E]'
                     }`}
                   >
-                    {labels[p]}
+                    {p.label}
                   </button>
-                )
-              })}
-            </div>
-
-            <div className="flex items-center gap-3 bg-slate-900 border border-slate-800 rounded-xl px-3 py-1.5 text-xs text-slate-300">
-              <span className="font-bold text-[10px] uppercase tracking-wider text-slate-500 flex items-center gap-1">
-                <Coins size={12} className="text-slate-400" />
-                Taux journalier (aujourd'hui)
-              </span>
-              <div className="h-4 w-px bg-slate-800" />
-
-              <div className="flex items-center gap-1.5">
-                <span className="text-slate-400 text-[10px] font-medium">1 $ =</span>
-                <input
-                  type="number"
-                  min="1"
-                  step="any"
-                  value={rates.CDF}
-                  onChange={(e) => setRates({ ...rates, CDF: parseFloat(e.target.value) || 0 })}
-                  onBlur={() => saveExchangeRates(rates.CDF, rates.EUR)}
-                  className="rate-input w-20 bg-slate-800 border border-slate-700 rounded-lg px-2 py-0.5 text-center text-white font-bold focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/30 transition-all text-xs"
-                />
-                <span className="text-slate-400 text-[10px] font-medium">FC</span>
-              </div>
-
-              <div className="h-4 w-px bg-slate-800" />
-
-              <div className="flex items-center gap-1.5">
-                <span className="text-slate-400 text-[10px] font-medium">1 € =</span>
-                <input
-                  type="number"
-                  min="0.01"
-                  step="any"
-                  value={rates.EUR}
-                  onChange={(e) => setRates({ ...rates, EUR: parseFloat(e.target.value) || 0 })}
-                  onBlur={() => saveExchangeRates(rates.CDF, rates.EUR)}
-                  className="rate-input w-16 bg-slate-800 border border-slate-700 rounded-lg px-2 py-0.5 text-center text-white font-bold focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/30 transition-all text-xs"
-                />
-                <span className="text-slate-400 text-[10px] font-medium">$</span>
+                ))}
               </div>
             </div>
 
-            <button
-              onClick={handlePrint}
-              className="flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-slate-300 px-4 py-2 rounded-xl text-xs font-semibold transition-colors border border-slate-800"
-            >
-              <Printer size={14} />
-              Imprimer
-            </button>
-          </div>
-        </div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              {/* Taux journalier */}
+              <div className="flex flex-wrap items-center gap-2.5 rounded-lg border border-[#2E3442] bg-[#0F1115] px-3 py-1.5 text-[12px] text-[#D4D4D8]">
+                <span className="inline-flex items-center gap-1.5 text-[#A1A1AA] font-medium">
+                  <Coins size={13} aria-hidden="true" className="text-[#FDBA74]" />
+                  <span>Taux du jour</span>
+                </span>
 
-        {/* ── Cartes statistiques dynamiques ── */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8 print-section">
-          {/* Card: Entrées */}
-          <div className="bg-slate-900 border border-emerald-500/10 rounded-2xl p-5 flex flex-col gap-3 relative overflow-hidden group shadow-lg shadow-black/20">
-            <div className="absolute right-0 top-0 w-24 h-24 bg-emerald-500/5 rounded-full blur-2xl group-hover:bg-emerald-500/10 transition-all duration-300" />
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-emerald-400 font-semibold uppercase tracking-wider">
-                Total Entrées
-              </span>
-              <div className="w-8 h-8 rounded-lg flex items-center justify-center bg-emerald-500/10 text-emerald-400">
-                <TrendingUp size={16} />
-              </div>
-            </div>
-            <div>
-              <p className="text-3xl font-black text-white">
-                {formatCurrency(Math.round(stats.entrees.equivalent), 'USD')}
-              </p>
-              <p className="text-[10px] text-slate-500 mt-1 uppercase tracking-wide">
-                Équivalent total converti
-              </p>
-            </div>
-            <div className="pt-3 border-t border-slate-800 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-400">
-              <span>
-                USD: <strong className="text-white">${stats.entrees.USD.toLocaleString()}</strong>
-              </span>
-              <span>
-                CDF: <strong className="text-white">{stats.entrees.CDF.toLocaleString()} FC</strong>
-              </span>
-              <span>
-                EUR: <strong className="text-white">{stats.entrees.EUR.toLocaleString()} €</strong>
-              </span>
-            </div>
-          </div>
+                <label htmlFor={`${uid}-rate-cdf`} className="inline-flex items-center gap-1.5">
+                  <span className="text-[#A1A1AA]">1 $ =</span>
+                  <input
+                    id={`${uid}-rate-cdf`}
+                    name="rateCDF"
+                    type="number"
+                    inputMode="decimal"
+                    min="1"
+                    step="any"
+                    value={rateInputs.CDF}
+                    onChange={(e) => setRateInputs((prev) => ({ ...prev, CDF: e.target.value }))}
+                    onBlur={commitExchangeRates}
+                    className="rate-input w-20 min-h-[32px] rounded-md border border-[#2E3442] bg-[#161920] px-2 text-center text-[13px] font-semibold text-[#F4F4F5] tabular-nums focus:border-[#E06514] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]/40"
+                  />
+                  <span className="text-[#A1A1AA]">FC</span>
+                </label>
 
-          {/* Card: Sorties */}
-          <div className="bg-slate-900 border border-rose-500/10 rounded-2xl p-5 flex flex-col gap-3 relative overflow-hidden group shadow-lg shadow-black/20">
-            <div className="absolute right-0 top-0 w-24 h-24 bg-rose-500/5 rounded-full blur-2xl group-hover:bg-rose-500/10 transition-all duration-300" />
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-rose-400 font-semibold uppercase tracking-wider">
-                Total Sorties
-              </span>
-              <div className="w-8 h-8 rounded-lg flex items-center justify-center bg-rose-500/10 text-rose-400">
-                <TrendingDown size={16} />
-              </div>
-            </div>
-            <div>
-              <p className="text-3xl font-black text-white">
-                {formatCurrency(Math.round(stats.sorties.equivalent), 'USD')}
-              </p>
-              <p className="text-[10px] text-slate-500 mt-1 uppercase tracking-wide">
-                Équivalent total converti
-              </p>
-            </div>
-            <div className="pt-3 border-t border-slate-800 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-400">
-              <span>
-                USD: <strong className="text-white">${stats.sorties.USD.toLocaleString()}</strong>
-              </span>
-              <span>
-                CDF: <strong className="text-white">{stats.sorties.CDF.toLocaleString()} FC</strong>
-              </span>
-              <span>
-                EUR: <strong className="text-white">{stats.sorties.EUR.toLocaleString()} €</strong>
-              </span>
-            </div>
-          </div>
-
-          {/* Card: Solde */}
-          <div
-            className={`bg-slate-900 border rounded-2xl p-5 flex flex-col gap-3 relative overflow-hidden group shadow-lg shadow-black/20 ${
-              stats.solde.equivalent >= 0 ? 'border-blue-500/10' : 'border-red-500/20 bg-red-950/5'
-            }`}
-          >
-            <div className="absolute right-0 top-0 w-24 h-24 bg-blue-500/5 rounded-full blur-2xl group-hover:bg-blue-500/10 transition-all duration-300" />
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-blue-400 font-semibold uppercase tracking-wider">
-                Solde Net
-              </span>
-              <div
-                className={`w-8 h-8 rounded-lg flex items-center justify-center ${
-                  stats.solde.equivalent >= 0
-                    ? 'bg-blue-500/10 text-blue-400'
-                    : 'bg-red-500/10 text-red-400'
-                }`}
-              >
-                <Scale size={16} />
-              </div>
-            </div>
-            <div>
-              <p
-                className={`text-3xl font-black ${stats.solde.equivalent >= 0 ? 'text-white' : 'text-rose-400'}`}
-              >
-                {formatCurrency(Math.round(stats.solde.equivalent), 'USD')}
-              </p>
-              <p className="text-[10px] text-slate-500 mt-1 uppercase tracking-wide">
-                Solde équivalent converti
-              </p>
-            </div>
-            <div className="pt-3 border-t border-slate-800 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-400">
-              <span>
-                USD:{' '}
-                <strong className={stats.solde.USD >= 0 ? 'text-white' : 'text-rose-400'}>
-                  ${stats.solde.USD.toLocaleString()}
-                </strong>
-              </span>
-              <span>
-                CDF:{' '}
-                <strong className={stats.solde.CDF >= 0 ? 'text-white' : 'text-rose-400'}>
-                  {stats.solde.CDF.toLocaleString()} FC
-                </strong>
-              </span>
-              <span>
-                EUR:{' '}
-                <strong className={stats.solde.EUR >= 0 ? 'text-white' : 'text-rose-400'}>
-                  {stats.solde.EUR.toLocaleString()} €
-                </strong>
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* ── Actions & Recherche ── */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6 no-print">
-          <div className="flex flex-wrap items-center gap-3 flex-1">
-            <div className="relative flex-1 max-w-sm min-w-[200px]">
-              <Search
-                size={14}
-                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500"
-              />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => {
-                  setSearch(e.target.value)
-                  setCurrentPage(1)
-                }}
-                placeholder="Rechercher par description, catégorie..."
-                className="w-full pl-9 pr-4 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-primary transition-colors"
-              />
-            </div>
-
-            <div className="flex items-center gap-1.5 bg-slate-900 border border-slate-800 rounded-xl p-1">
-              <Filter size={12} className="text-slate-500 ml-2" />
-              {(['tous', 'entrée', 'sortie'] as const).map((type) => (
-                <button
-                  key={type}
-                  onClick={() => {
-                    setSelectedTypeFilter(type)
-                    setCurrentPage(1)
-                  }}
-                  className={`px-3 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-all ${
-                    selectedTypeFilter === type
-                      ? 'bg-slate-800 text-white'
-                      : 'text-slate-500 hover:text-slate-300'
-                  }`}
-                >
-                  {type === 'tous' ? 'Tous' : type === 'entrée' ? 'Entrées' : 'Sorties'}
-                </button>
-              ))}
-            </div>
-
-            <select
-              value={selectedMoyenFilter}
-              onChange={(e) => {
-                setSelectedMoyenFilter(e.target.value)
-                setCurrentPage(1)
-              }}
-              className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-300 focus:outline-none focus:border-primary transition-colors cursor-pointer capitalize"
-            >
-              <option value="tous">Tous les moyens de paiement</option>
-              {MOYENS_PAIEMENT.map((mp) => (
-                <option key={mp} value={mp}>
-                  {mp}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 self-end md:self-auto">
-            <button
-              onClick={() => {
-                setModal('categories')
-                categoryForm.reset()
-                categoryForm.clearErrors()
-                setEditingCategoryId(null)
-              }}
-              className="flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800 px-4 py-2 rounded-xl text-xs font-bold transition-all hover:scale-[1.02]"
-            >
-              <Tag size={14} className="text-slate-400" />
-              Natures d'opérations
-            </button>
-            <button
-              onClick={openDecaisser}
-              className="flex items-center gap-2 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/20 px-4 py-2 rounded-xl text-xs font-bold transition-all hover:scale-[1.02]"
-            >
-              <Minus size={14} />
-              Décaisser (Sortie)
-            </button>
-            <button
-              onClick={openEncaisser}
-              className="flex items-center gap-2 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/20 px-4 py-2 rounded-xl text-xs font-bold transition-all hover:scale-[1.02]"
-            >
-              <Plus size={14} />
-              Encaisser (Entrée)
-            </button>
-          </div>
-        </div>
-
-        {/* ── Tableau des opérations ── */}
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden print-section shadow-xl">
-          <div className="flex items-center justify-between px-6 py-4 border-b border-slate-850 bg-slate-900/50">
-            <h3 className="text-white text-sm font-bold flex items-center gap-2">
-              <Coins size={16} className="text-primary" />
-              Journal des Opérations
-              <span className="text-slate-500 font-normal text-xs">
-                ({total} opération{total > 1 ? 's' : ''})
-              </span>
-            </h3>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="bg-gray-900 border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-500 font-bold">
-                  <th className="text-left px-6 py-4">Date</th>
-                  <th className="text-left px-6 py-4">Désignation / Description</th>
-                  <th className="text-left px-6 py-4">Type / Flux</th>
-                  <th className="text-left px-6 py-4">Catégorie</th>
-                  <th className="text-left px-6 py-4">Moyen de paiement</th>
-                  <th className="text-right px-6 py-4">Montant</th>
-                  <th className="text-center px-6 py-4 no-print">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/40">
-                {paginatedData.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="px-6 py-12 text-center text-slate-500">
-                      <div className="flex flex-col items-center gap-2">
-                        <AlertCircle size={24} className="text-slate-600" />
-                        <span>Aucune opération trouvée pour les filtres sélectionnés.</span>
-                      </div>
-                    </td>
-                  </tr>
-                ) : (
-                  paginatedData.map((op) => (
-                    <tr key={op.id} className="hover:bg-slate-800/20 transition-colors group">
-                      <td className="px-6 py-4 text-slate-400 whitespace-nowrap font-medium">
-                        {new Date(op.date).toLocaleDateString('fr-FR', {
-                          day: 'numeric',
-                          month: 'short',
-                          year: 'numeric',
-                        })}
-                      </td>
-                      <td className="px-6 py-4">
-                        <span
-                          className="text-white font-medium block truncate max-w-[280px]"
-                          title={op.description}
-                        >
-                          {op.description || '—'}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4">
-                        <span
-                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider border ${
-                            op.type === 'entrée'
-                              ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
-                              : 'bg-rose-500/10 text-rose-400 border-rose-500/20'
-                          }`}
-                        >
-                          {op.type === 'entrée' ? (
-                            <>
-                              <TrendingUp size={10} />
-                              Entrée
-                            </>
-                          ) : (
-                            <>
-                              <TrendingDown size={10} />
-                              Sortie
-                            </>
-                          )}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4 text-slate-300 font-medium whitespace-nowrap">
-                        {op.categorie}
-                      </td>
-                      <td className="px-6 py-4">
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-800 text-slate-400 border border-slate-700/30 text-[10px] font-medium capitalize">
-                          {op.moyen_paiement}
-                        </span>
-                      </td>
-                      <td
-                        className={`px-6 py-4 text-right font-black text-sm whitespace-nowrap ${
-                          op.type === 'entrée' ? 'text-emerald-400' : 'text-rose-400'
-                        }`}
-                      >
-                        {op.type === 'entrée' ? '+' : '-'} {formatCurrency(op.montant, op.devise)}
-                      </td>
-                      <td className="px-6 py-4 text-center no-print">
-                        <div className="flex items-center justify-center gap-1.5">
-                          <button
-                            onClick={() => openEdit(op)}
-                            className="p-1.5 rounded-lg text-slate-500 hover:text-white hover:bg-slate-800 transition-all"
-                            title="Modifier"
-                          >
-                            <Pencil size={12} />
-                          </button>
-                          <button
-                            onClick={() => openDelete(op)}
-                            className="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-all"
-                            title="Supprimer"
-                          >
-                            <Trash2 size={12} />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          <Pagination meta={paginationMeta} onPageChange={setCurrentPage} />
-        </div>
-
-        {/* ── Modal: Formulaire Encaisser / Décaisser / Modifier ── */}
-        {(modal === 'encaisser' || modal === 'decaisser' || modal === 'edit') && (
-          <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4 no-print animate-fade-in">
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden">
-              <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-900/50">
-                <h3 className="text-white font-bold flex items-center gap-2">
-                  {modal === 'encaisser' && (
-                    <>
-                      <div className="w-7 h-7 rounded-lg bg-emerald-500/10 flex items-center justify-center text-emerald-400">
-                        <Plus size={14} />
-                      </div>
-                      <span>Encaisser un flux d'entrée</span>
-                    </>
-                  )}
-                  {modal === 'decaisser' && (
-                    <>
-                      <div className="w-7 h-7 rounded-lg bg-rose-500/10 flex items-center justify-center text-rose-400">
-                        <Minus size={14} />
-                      </div>
-                      <span>Décaisser un flux de sortie</span>
-                    </>
-                  )}
-                  {modal === 'edit' && (
-                    <>
-                      <div className="w-7 h-7 rounded-lg bg-primary/10 flex items-center justify-center text-primary">
-                        <Pencil size={14} />
-                      </div>
-                      <span>Modifier l'opération</span>
-                    </>
-                  )}
-                </h3>
-                <button
-                  onClick={closeModal}
-                  className="text-slate-500 hover:text-white transition-colors"
-                >
-                  <X size={16} />
-                </button>
+                <label htmlFor={`${uid}-rate-eur`} className="inline-flex items-center gap-1.5">
+                  <span className="text-[#A1A1AA]">1 € =</span>
+                  <input
+                    id={`${uid}-rate-eur`}
+                    name="rateEUR"
+                    type="number"
+                    inputMode="decimal"
+                    min="0.01"
+                    step="any"
+                    value={rateInputs.EUR}
+                    onChange={(e) => setRateInputs((prev) => ({ ...prev, EUR: e.target.value }))}
+                    onBlur={commitExchangeRates}
+                    className="rate-input w-16 min-h-[32px] rounded-md border border-[#2E3442] bg-[#161920] px-2 text-center text-[13px] font-semibold text-[#F4F4F5] tabular-nums focus:border-[#E06514] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]/40"
+                  />
+                  <span className="text-[#A1A1AA]">$</span>
+                </label>
               </div>
 
-              <form onSubmit={handleSave}>
-                <div className="p-6 space-y-4">
-                  {/* Grid Date & Montant */}
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <label className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold flex items-center gap-1.5 mb-1.5">
-                        <Calendar size={10} /> Date d'opération
-                      </label>
-                      <input
-                        type="date"
-                        required
-                        value={operationForm.data.date}
-                        onChange={(e) => operationForm.setData('date', e.target.value)}
-                        className={inputClass(operationForm.errors.date)}
-                      />
-                      {operationForm.errors.date && (
-                        <p className="text-red-400 text-[10px] mt-1 flex items-center gap-1">
-                          <span className="inline-block w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
-                          {operationForm.errors.date}
-                        </p>
-                      )}
-                    </div>
-
-                    <div>
-                      <label className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold mb-1.5 block">
-                        Montant
-                      </label>
-                      <input
-                        type="number"
-                        min="0.01"
-                        step="any"
-                        required
-                        placeholder="Ex: 500"
-                        value={operationForm.data.montant || ''}
-                        onChange={(e) =>
-                          operationForm.setData('montant', parseFloat(e.target.value) || 0)
-                        }
-                        className={inputClass(operationForm.errors.montant) + ' font-bold'}
-                      />
-                      {operationForm.errors.montant && (
-                        <p className="text-red-400 text-[10px] mt-1 flex items-center gap-1">
-                          <span className="inline-block w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
-                          {operationForm.errors.montant}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Grid Devise, Moyen de Paiement & Catégorie */}
-                  <div className="grid grid-cols-3 gap-4">
-                    <div>
-                      <label className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold mb-1.5 block">
-                        Devise
-                      </label>
-                      <select
-                        value={operationForm.data.devise}
-                        onChange={(e) => operationForm.setData('devise', e.target.value as any)}
-                        className={
-                          inputClass(operationForm.errors.devise) + ' text-[11px] font-semibold'
-                        }
-                      >
-                        {DEVISES.map((dev) => (
-                          <option key={dev} value={dev}>
-                            {dev}
-                          </option>
-                        ))}
-                      </select>
-                      {operationForm.errors.devise && (
-                        <p className="text-red-400 text-[10px] mt-1 flex items-center gap-1">
-                          <span className="inline-block w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
-                          {operationForm.errors.devise}
-                        </p>
-                      )}
-                    </div>
-
-                    <div>
-                      <label className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold mb-1.5 block">
-                        Moyen de paiement
-                      </label>
-                      <select
-                        value={operationForm.data.moyenPaiement}
-                        onChange={(e) =>
-                          operationForm.setData('moyenPaiement', e.target.value as any)
-                        }
-                        className={
-                          inputClass(operationForm.errors.moyenPaiement) +
-                          ' text-[11px] font-semibold'
-                        }
-                      >
-                        {MOYENS_PAIEMENT.map((mp) => (
-                          <option key={mp} value={mp}>
-                            {mp}
-                          </option>
-                        ))}
-                      </select>
-                      {operationForm.errors.moyenPaiement && (
-                        <p className="text-red-400 text-[10px] mt-1 flex items-center gap-1">
-                          <span className="inline-block w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
-                          {operationForm.errors.moyenPaiement}
-                        </p>
-                      )}
-                    </div>
-
-                    <div>
-                      <label className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold mb-1.5 block">
-                        Catégorie
-                      </label>
-                      <select
-                        value={operationForm.data.financeCategoryId}
-                        onChange={(e) =>
-                          operationForm.setData('financeCategoryId', Number(e.target.value))
-                        }
-                        className={
-                          inputClass(operationForm.errors.financeCategoryId) +
-                          ' text-[11px] font-medium'
-                        }
-                      >
-                        <option value="">Sélectionner</option>
-                        {operationForm.data.type === 'entrée'
-                          ? categoriesEntree.map((cat) => (
-                              <option key={cat.id} value={cat.id}>
-                                {cat.name}
-                              </option>
-                            ))
-                          : categoriesSortie.map((cat) => (
-                              <option key={cat.id} value={cat.id}>
-                                {cat.name}
-                              </option>
-                            ))}
-                      </select>
-                      {operationForm.errors.financeCategoryId && (
-                        <p className="text-red-400 text-[10px] mt-1 flex items-center gap-1">
-                          <span className="inline-block w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
-                          {operationForm.errors.financeCategoryId}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Description */}
-                  <div>
-                    <label className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold mb-1.5 block">
-                      Description / Motif
-                    </label>
-                    <textarea
-                      rows={3}
-                      required
-                      placeholder="Indiquez le motif précis de l'opération..."
-                      value={operationForm.data.description}
-                      onChange={(e) => operationForm.setData('description', e.target.value)}
-                      className={inputClass(operationForm.errors.description) + ' resize-none'}
-                    />
-                    {operationForm.errors.description && (
-                      <p className="text-red-400 text-[10px] mt-1 flex items-center gap-1">
-                        <span className="inline-block w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
-                        {operationForm.errors.description}
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex justify-end gap-3 px-6 py-4 border-t border-slate-800 bg-slate-900/30">
-                  <button
-                    type="button"
-                    onClick={closeModal}
-                    className="px-4 py-2 rounded-xl text-xs text-slate-400 hover:text-white border border-slate-750 hover:bg-slate-800 transition-colors"
-                  >
-                    Annuler
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={operationForm.processing}
-                    className="flex items-center gap-2 px-5 py-2 rounded-xl text-xs bg-primary hover:bg-primary/90 text-white font-bold transition-all shadow-md shadow-primary/10 disabled:opacity-50"
-                  >
-                    <Check size={14} />
-                    {modal === 'edit' ? 'Enregistrer les modifications' : "Confirmer l'opération"}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
-
-        {/* ── Modal: Confirmation de suppression ── */}
-        {modal === 'delete' && selectedOp && (
-          <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4 no-print animate-fade-in">
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md shadow-2xl p-6 space-y-4">
-              <div className="w-12 h-12 rounded-full bg-rose-500/10 border border-rose-500/20 flex items-center justify-center mx-auto text-rose-400">
-                <Trash2 size={20} />
-              </div>
-              <div className="text-center">
-                <h3 className="text-white font-bold text-base">Supprimer l'opération</h3>
-                <p className="text-slate-400 text-xs mt-1.5 leading-relaxed">
-                  Êtes-vous sûr de vouloir supprimer définitivement cette opération de{' '}
-                  <strong className="text-white">
-                    {formatCurrency(selectedOp.montant, selectedOp.devise)}
-                  </strong>{' '}
-                  ({selectedOp.categorie}) ? Cette action est irréversible.
-                </p>
-              </div>
-              <div className="flex gap-3 mt-6">
-                <button
-                  onClick={closeModal}
-                  className="flex-1 py-2.5 rounded-xl border border-slate-750 text-slate-300 hover:bg-slate-800 text-xs font-semibold transition-colors"
-                >
-                  Annuler
-                </button>
-                <button
-                  onClick={handleDelete}
-                  className="flex-1 py-2.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-white text-xs font-bold transition-all"
-                >
-                  Supprimer
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* ── Modal: Gestion des Natures d'Opérations ── */}
-        {modal === 'categories' && (
-          <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4 no-print animate-fade-in">
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden">
-              <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-900/50">
-                <h3 className="text-white font-bold flex items-center gap-2">
-                  <div className="w-7 h-7 rounded-lg bg-primary/10 flex items-center justify-center text-primary">
-                    <Tag size={14} />
-                  </div>
-                  <span>Natures d'opérations (Catégories)</span>
-                </h3>
-                <button
-                  onClick={closeModal}
-                  className="text-slate-500 hover:text-white transition-colors"
-                >
-                  <X size={16} />
-                </button>
-              </div>
-
-              <div className="p-6 space-y-6">
-                {/* Colonnes : Entrées / Sorties */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  {/* Colonne Gauche : Entrées */}
-                  <div className="space-y-3">
-                    <h4 className="text-emerald-400 font-bold text-xs uppercase tracking-wider flex items-center gap-1.5 pb-2 border-b border-slate-850">
-                      <TrendingUp size={14} /> Natures d'Entrées
-                    </h4>
-                    <div className="max-h-56 overflow-y-auto pr-1 space-y-1.5 scrollbar-thin scrollbar-thumb-slate-800">
-                      {categoriesEntree.length === 0 ? (
-                        <p className="text-slate-500 text-xs italic py-2">
-                          Aucune nature configurée
-                        </p>
-                      ) : (
-                        categoriesEntree.map((cat) => (
-                          <div
-                            key={cat.id}
-                            className="flex items-center justify-between bg-slate-950 border border-slate-850/50 rounded-xl px-3 py-2 gap-2 min-h-[46px]"
-                          >
-                            {editingCategoryId === cat.id ? (
-                              <div className="flex items-center gap-1.5 flex-1">
-                                <input
-                                  type="text"
-                                  value={editingCategoryName}
-                                  onChange={(e) => setEditingCategoryName(e.target.value)}
-                                  className="flex-1 px-2.5 py-1 bg-slate-900 border border-primary rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none"
-                                  required
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => handleUpdateCategory(cat.id, 'entrée')}
-                                  className="text-emerald-400 hover:text-emerald-300 p-1 rounded-lg hover:bg-emerald-500/10 transition-colors"
-                                  title="Confirmer"
-                                >
-                                  <Check size={12} />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setEditingCategoryId(null)}
-                                  className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition-colors"
-                                  title="Annuler"
-                                >
-                                  <X size={12} />
-                                </button>
-                              </div>
-                            ) : (
-                              <>
-                                <span className="text-slate-200 text-xs font-medium">
-                                  {cat.name}
-                                </span>
-                                <div className="flex items-center gap-1 shrink-0">
-                                  <button
-                                    type="button"
-                                    onClick={() => startEditingCategory(cat.id, cat.name)}
-                                    className="text-slate-500 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition-colors"
-                                    title="Modifier la nature"
-                                  >
-                                    <Pencil size={12} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteCategory(cat.id)}
-                                    className="text-slate-500 hover:text-rose-400 p-1 rounded-lg hover:bg-rose-500/10 transition-colors"
-                                    title="Supprimer la nature"
-                                  >
-                                    <Trash2 size={12} />
-                                  </button>
-                                </div>
-                              </>
-                            )}
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Colonne Droite : Sorties */}
-                  <div className="space-y-3">
-                    <h4 className="text-rose-400 font-bold text-xs uppercase tracking-wider flex items-center gap-1.5 pb-2 border-b border-slate-850">
-                      <TrendingDown size={14} /> Natures de Sorties
-                    </h4>
-                    <div className="max-h-56 overflow-y-auto pr-1 space-y-1.5 scrollbar-thin scrollbar-thumb-slate-800">
-                      {categoriesSortie.length === 0 ? (
-                        <p className="text-slate-500 text-xs italic py-2">
-                          Aucune nature configurée
-                        </p>
-                      ) : (
-                        categoriesSortie.map((cat) => (
-                          <div
-                            key={cat.id}
-                            className="flex items-center justify-between bg-slate-950 border border-slate-850/50 rounded-xl px-3 py-2 gap-2 min-h-[46px]"
-                          >
-                            {editingCategoryId === cat.id ? (
-                              <div className="flex items-center gap-1.5 flex-1">
-                                <input
-                                  type="text"
-                                  value={editingCategoryName}
-                                  onChange={(e) => setEditingCategoryName(e.target.value)}
-                                  className="flex-1 px-2.5 py-1 bg-slate-900 border border-primary rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none"
-                                  required
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => handleUpdateCategory(cat.id, 'sortie')}
-                                  className="text-emerald-400 hover:text-emerald-300 p-1 rounded-lg hover:bg-emerald-500/10 transition-colors"
-                                  title="Confirmer"
-                                >
-                                  <Check size={12} />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setEditingCategoryId(null)}
-                                  className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition-colors"
-                                  title="Annuler"
-                                >
-                                  <X size={12} />
-                                </button>
-                              </div>
-                            ) : (
-                              <>
-                                <span className="text-slate-200 text-xs font-medium">
-                                  {cat.name}
-                                </span>
-                                <div className="flex items-center gap-1 shrink-0">
-                                  <button
-                                    type="button"
-                                    onClick={() => startEditingCategory(cat.id, cat.name)}
-                                    className="text-slate-500 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition-colors"
-                                    title="Modifier la nature"
-                                  >
-                                    <Pencil size={12} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteCategory(cat.id)}
-                                    className="text-slate-500 hover:text-rose-400 p-1 rounded-lg hover:bg-rose-500/10 transition-colors"
-                                    title="Supprimer la nature"
-                                  >
-                                    <Trash2 size={12} />
-                                  </button>
-                                </div>
-                              </>
-                            )}
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Section: Ajouter une nature */}
-                <form
-                  onSubmit={handleAddCategory}
-                  className="bg-slate-950 border border-slate-850 rounded-2xl p-4 space-y-3"
-                >
-                  <h5 className="text-white font-bold text-xs">Créer une nouvelle nature</h5>
-
-                  <div className="flex flex-col sm:flex-row gap-3">
-                    <div className="flex-1">
-                      <input
-                        type="text"
-                        placeholder="Ex: Sponsoring, Événements, Bureau..."
-                        value={categoryForm.data.name}
-                        onChange={(e) => categoryForm.setData('name', e.target.value)}
-                        className={`w-full px-4 py-2 bg-slate-900 border ${categoryForm.errors.name ? 'border-red-500' : 'border-slate-800'} rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-primary`}
-                      />
-                      {categoryForm.errors.name && (
-                        <p className="text-red-400 text-[10px] mt-1 flex items-center gap-1">
-                          <span className="inline-block w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
-                          {categoryForm.errors.name}
-                        </p>
-                      )}
-                    </div>
-                    <div className="flex gap-2">
-                      <select
-                        value={categoryForm.data.type}
-                        onChange={(e) => categoryForm.setData('type', e.target.value as any)}
-                        className="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white font-semibold focus:outline-none focus:border-primary cursor-pointer font-bold"
-                      >
-                        <option value="entrée">Entrée (Revenu)</option>
-                        <option value="sortie">Sortie (Dépense)</option>
-                      </select>
-
-                      <button
-                        type="submit"
-                        disabled={categoryForm.processing}
-                        className="px-4 py-2 bg-primary hover:bg-primary/95 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shrink-0 transition-colors shadow-md shadow-primary/10 disabled:opacity-50"
-                      >
-                        <Plus size={12} />
-                        Ajouter
-                      </button>
-                    </div>
-                  </div>
-                </form>
-              </div>
-
-              <div className="flex justify-end gap-3 px-6 py-4 border-t border-slate-800 bg-slate-900/30">
-                <button
-                  type="button"
-                  onClick={closeModal}
-                  className="px-5 py-2.5 rounded-xl text-xs bg-slate-800 hover:bg-slate-700 text-white font-bold transition-colors border border-slate-750"
-                >
-                  Fermer
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-      </AdminLayout>
-
-      {/* ── Modale de configuration du rapport PDF ── */}
-      {modal === 'rapport' && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(6px)' }}
-        >
-          <div className="bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden">
-            {/* En-tête modale */}
-            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-primary/10 flex items-center justify-center">
-                  <Printer size={18} className="text-primary" />
-                </div>
-                <div>
-                  <h3 className="text-white font-bold text-sm">Générer un rapport PDF</h3>
-                  <p className="text-slate-400 text-[11px]">Choisissez la période à inclure</p>
-                </div>
-              </div>
               <button
-                onClick={closeModal}
-                className="text-slate-500 hover:text-white p-1.5 rounded-lg hover:bg-slate-800 transition-colors"
+                type="button"
+                onClick={() => setModal('rapport')}
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-lg border border-[#2E3442] bg-[#0F1115] text-[13px] font-medium text-[#D4D4D8] hover:text-white hover:border-[#4B5563] cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
               >
-                <X size={16} />
+                <Printer size={15} aria-hidden="true" />
+                <span>Rapport PDF</span>
               </button>
             </div>
+          </div>
 
-            {/* Corps de la modale */}
-            <div className="px-6 py-5 space-y-4">
-              {/* SELECT : Type de période */}
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
-                  Type de période
-                </label>
-                <select
-                  value={rptFilter}
-                  onChange={(e) => setRptFilter(e.target.value as any)}
-                  className="w-full px-3 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white font-semibold focus:outline-none focus:border-primary cursor-pointer"
-                >
-                  <option value="today">Aujourd'hui</option>
-                  <option value="week">7 derniers jours</option>
-                  <option value="month-year">Mois / Année</option>
-                  <option value="year">Année entière</option>
-                </select>
+          {/* ── Synthèse KPI (sobre, tabular-nums, sans halos flous) ── */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {/* Entrées */}
+            <div className="rounded-xl border border-[#262B36] border-l-2 border-l-[#16A34A] bg-[#161920] p-5 flex flex-col justify-between gap-3">
+              <div className="flex items-center justify-between">
+                <span className="text-[13px] font-medium text-[#A1A1AA]">Total entrées</span>
+                <TrendingUp size={16} aria-hidden="true" className="text-[#86EFAC]" />
               </div>
-
-              {/* SELECT : Année (visible pour month-year et year) */}
-              {(rptFilter === 'month-year' || rptFilter === 'year') && (
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
-                    Année
-                  </label>
-                  {availableYears.length === 0 ? (
-                    <p className="text-slate-500 text-xs italic">Aucune opération en base</p>
-                  ) : (
-                    <select
-                      value={rptYear}
-                      onChange={(e) => setRptYear(Number(e.target.value))}
-                      className="w-full px-3 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white font-semibold focus:outline-none focus:border-primary cursor-pointer"
-                    >
-                      {availableYears.map((yr) => (
-                        <option key={yr} value={yr}>
-                          {yr}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </div>
-              )}
-
-              {/* SELECT : Mois (visible seulement pour month-year) */}
-              {rptFilter === 'month-year' && (
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
-                    Mois
-                  </label>
-                  {availableMonths.length === 0 ? (
-                    <p className="text-slate-500 text-xs italic">Aucune opération pour {rptYear}</p>
-                  ) : (
-                    <select
-                      value={rptMonth ?? ''}
-                      onChange={(e) =>
-                        setRptMonth(e.target.value === '' ? null : Number(e.target.value))
-                      }
-                      className="w-full px-3 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white font-semibold focus:outline-none focus:border-primary cursor-pointer"
-                    >
-                      <option value="">— Toute l'année {rptYear} —</option>
-                      {availableMonths.map((m) => (
-                        <option key={m} value={m}>
-                          {MOIS_FR_LONG[m - 1]} {rptYear}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </div>
-              )}
-
-              {/* Aperçu rapide */}
-              <div className="bg-slate-800/50 border border-slate-700/50 rounded-xl px-4 py-3">
-                <p className="text-[11px] text-slate-400 mb-1 font-semibold uppercase tracking-wider">
-                  Aperçu du rapport
+              <div>
+                <p className="text-[26px] font-semibold text-[#86EFAC] tabular-nums leading-tight">
+                  + {formatCurrency(Math.round(stats.entrees.equivalent), 'USD')}
                 </p>
-                <p className="text-white text-sm font-bold">{reportPeriodLabel}</p>
-                <p className="text-slate-400 text-xs mt-1">
-                  {reportOperations.length} opération{reportOperations.length > 1 ? 's' : ''}{' '}
-                  &nbsp;·&nbsp;
-                  <span className="text-emerald-400">
-                    Entrées : ${Math.round(reportStats.entrees.equivalent).toLocaleString('fr-FR')}
-                  </span>
-                  &nbsp;·&nbsp;
-                  <span className="text-rose-400">
-                    Sorties : ${Math.round(reportStats.sorties.equivalent).toLocaleString('fr-FR')}
-                  </span>
-                </p>
+                <p className="text-[12px] text-[#A1A1AA] mt-0.5">Équivalent converti en USD</p>
+              </div>
+              <div className="pt-3 border-t border-[#222732] flex flex-wrap gap-x-3.5 gap-y-1 text-[12px] text-[#A1A1AA] tabular-nums">
+                <span>
+                  USD :{' '}
+                  <strong className="font-medium text-[#F4F4F5]">
+                    {formatCurrency(stats.entrees.USD, 'USD')}
+                  </strong>
+                </span>
+                <span>
+                  CDF :{' '}
+                  <strong className="font-medium text-[#F4F4F5]">
+                    {formatCurrency(stats.entrees.CDF, 'CDF')}
+                  </strong>
+                </span>
+                <span>
+                  EUR :{' '}
+                  <strong className="font-medium text-[#F4F4F5]">
+                    {formatCurrency(stats.entrees.EUR, 'EUR')}
+                  </strong>
+                </span>
               </div>
             </div>
 
-            {/* Pied modale */}
-            <div className="flex justify-end gap-3 px-6 py-4 border-t border-slate-800 bg-slate-900/30">
+            {/* Sorties */}
+            <div className="rounded-xl border border-[#262B36] border-l-2 border-l-[#DC2626] bg-[#161920] p-5 flex flex-col justify-between gap-3">
+              <div className="flex items-center justify-between">
+                <span className="text-[13px] font-medium text-[#A1A1AA]">Total sorties</span>
+                <TrendingDown size={16} aria-hidden="true" className="text-[#FCA5A5]" />
+              </div>
+              <div>
+                <p className="text-[26px] font-semibold text-[#FCA5A5] tabular-nums leading-tight">
+                  − {formatCurrency(Math.round(stats.sorties.equivalent), 'USD')}
+                </p>
+                <p className="text-[12px] text-[#A1A1AA] mt-0.5">Équivalent converti en USD</p>
+              </div>
+              <div className="pt-3 border-t border-[#222732] flex flex-wrap gap-x-3.5 gap-y-1 text-[12px] text-[#A1A1AA] tabular-nums">
+                <span>
+                  USD :{' '}
+                  <strong className="font-medium text-[#F4F4F5]">
+                    {formatCurrency(stats.sorties.USD, 'USD')}
+                  </strong>
+                </span>
+                <span>
+                  CDF :{' '}
+                  <strong className="font-medium text-[#F4F4F5]">
+                    {formatCurrency(stats.sorties.CDF, 'CDF')}
+                  </strong>
+                </span>
+                <span>
+                  EUR :{' '}
+                  <strong className="font-medium text-[#F4F4F5]">
+                    {formatCurrency(stats.sorties.EUR, 'EUR')}
+                  </strong>
+                </span>
+              </div>
+            </div>
+
+            {/* Solde net */}
+            <div
+              className={`rounded-xl border border-[#262B36] border-l-2 bg-[#161920] p-5 flex flex-col justify-between gap-3 ${
+                stats.solde.equivalent >= 0 ? 'border-l-[#C35100]' : 'border-l-[#DC2626]'
+              }`}
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-[13px] font-medium text-[#A1A1AA]">Solde net</span>
+                <Scale
+                  size={16}
+                  aria-hidden="true"
+                  className={stats.solde.equivalent >= 0 ? 'text-[#FDBA74]' : 'text-[#FCA5A5]'}
+                />
+              </div>
+              <div>
+                <p
+                  className={`text-[26px] font-semibold tabular-nums leading-tight ${
+                    stats.solde.equivalent >= 0 ? 'text-[#F4F4F5]' : 'text-[#FCA5A5]'
+                  }`}
+                >
+                  {formatCurrency(Math.round(stats.solde.equivalent), 'USD')}
+                </p>
+                <p className="text-[12px] text-[#A1A1AA] mt-0.5">Solde équivalent en USD</p>
+              </div>
+              <div className="pt-3 border-t border-[#222732] flex flex-wrap gap-x-3.5 gap-y-1 text-[12px] text-[#A1A1AA] tabular-nums">
+                <span>
+                  USD :{' '}
+                  <strong
+                    className={`font-medium ${stats.solde.USD >= 0 ? 'text-[#F4F4F5]' : 'text-[#FCA5A5]'}`}
+                  >
+                    {formatCurrency(stats.solde.USD, 'USD')}
+                  </strong>
+                </span>
+                <span>
+                  CDF :{' '}
+                  <strong
+                    className={`font-medium ${stats.solde.CDF >= 0 ? 'text-[#F4F4F5]' : 'text-[#FCA5A5]'}`}
+                  >
+                    {formatCurrency(stats.solde.CDF, 'CDF')}
+                  </strong>
+                </span>
+                <span>
+                  EUR :{' '}
+                  <strong
+                    className={`font-medium ${stats.solde.EUR >= 0 ? 'text-[#F4F4F5]' : 'text-[#FCA5A5]'}`}
+                  >
+                    {formatCurrency(stats.solde.EUR, 'EUR')}
+                  </strong>
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* ── Barre filtres journal & actions Encaisser / Décaisser ── */}
+          <div className="rounded-xl border border-[#262B36] bg-[#161920] p-3.5 sm:p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5 flex-1">
+              <div className="relative flex-1 min-w-[200px]">
+                <Search
+                  size={15}
+                  aria-hidden="true"
+                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#8B93A7] pointer-events-none"
+                />
+                <input
+                  id={`${uid}-search`}
+                  type="search"
+                  name="finance-search"
+                  autoComplete="off"
+                  aria-label="Rechercher une opération par description, catégorie ou montant"
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value)
+                    setCurrentPage(1)
+                  }}
+                  placeholder="Rechercher par motif, nature ou montant…"
+                  className="w-full min-h-[44px] pl-10 pr-3.5 py-2 rounded-lg border border-[#2E3442] bg-[#0F1115] text-[14px] text-[#F4F4F5] placeholder:text-[#8B93A7] transition-colors focus:border-[#E06514] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]/40"
+                />
+              </div>
+
+              <div
+                role="group"
+                aria-label="Filtrer par flux"
+                className="inline-flex items-center rounded-lg border border-[#2E3442] bg-[#0F1115] p-1 gap-1"
+              >
+                {(
+                  [
+                    { id: 'tous', label: 'Tous' },
+                    { id: 'entrée', label: 'Entrées' },
+                    { id: 'sortie', label: 'Sorties' },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    aria-pressed={selectedTypeFilter === t.id}
+                    onClick={() => {
+                      setSelectedTypeFilter(t.id)
+                      setCurrentPage(1)
+                    }}
+                    className={`min-h-[36px] px-3 rounded-md text-[13px] font-medium cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514] ${
+                      selectedTypeFilter === t.id
+                        ? 'bg-[#1E232E] text-white font-semibold'
+                        : 'text-[#A1A1AA] hover:text-white'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+
+              <select
+                id={`${uid}-moyen-filter`}
+                name="moyenFilter"
+                aria-label="Filtrer par moyen de paiement"
+                value={selectedMoyenFilter}
+                onChange={(e) => {
+                  setSelectedMoyenFilter(e.target.value)
+                  setCurrentPage(1)
+                }}
+                className="min-h-[44px] rounded-lg border border-[#2E3442] bg-[#0F1115] px-3.5 py-2 text-[14px] text-[#F4F4F5] cursor-pointer transition-colors focus:border-[#E06514] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]/40"
+              >
+                <option value="tous" className="bg-[#0F1115] text-[#F4F4F5]">
+                  Tous les moyens de paiement
+                </option>
+                {MOYENS_PAIEMENT.map((mp) => (
+                  <option key={mp.value} value={mp.value} className="bg-[#0F1115] text-[#F4F4F5]">
+                    {mp.label}
+                  </option>
+                ))}
+              </select>
+
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch('')
+                    setSelectedTypeFilter('tous')
+                    setSelectedMoyenFilter('tous')
+                    setCurrentPage(1)
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-lg border border-[#2E3442] bg-[#0F1115] text-[13px] font-medium text-[#D4D4D8] hover:text-white hover:border-[#4B5563] cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+                >
+                  <X size={14} aria-hidden="true" />
+                  <span>Réinitialiser</span>
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
+                type="button"
+                onClick={() => {
+                  categoryForm.reset()
+                  categoryForm.clearErrors()
+                  cancelEditingCategory()
+                  setConfirmDeleteCatId(null)
+                  setModal('categories')
+                }}
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-3.5 rounded-lg border border-[#2E3442] bg-[#0F1115] text-[13px] font-medium text-[#D4D4D8] hover:text-white hover:border-[#4B5563] cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+              >
+                <Tag size={15} aria-hidden="true" />
+                <span>Natures</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={openDecaisser}
+                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-lg border border-[#DC2626]/40 bg-[#DC2626]/12 text-[13px] font-semibold text-[#FCA5A5] hover:bg-[#DC2626] hover:text-white cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F87171]"
+              >
+                <Minus size={15} aria-hidden="true" />
+                <span>Décaisser</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={openEncaisser}
+                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-lg bg-[#C35100] text-white text-[13px] font-semibold hover:bg-[#9A3412] cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+              >
+                <Plus size={15} aria-hidden="true" />
+                <span>Encaisser</span>
+              </button>
+            </div>
+          </div>
+
+          {/* ── Tableau : Journal des opérations ── */}
+          <div className="rounded-xl border border-[#262B36] bg-[#161920] overflow-hidden">
+            <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-4 border-b border-[#222732]">
+              <h2 className="text-[15px] font-semibold text-[#F4F4F5] flex items-center gap-2">
+                <Coins size={17} aria-hidden="true" className="text-[#FDBA74] shrink-0" />
+                <span>Journal des opérations</span>
+                <span className="text-[13px] font-normal text-[#A1A1AA] tabular-nums">
+                  ({total} opération{total > 1 ? 's' : ''})
+                </span>
+              </h2>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[#222732] bg-[#12151B]">
+                    <th
+                      scope="col"
+                      className="px-4 sm:px-6 py-3.5 text-[12px] font-semibold uppercase tracking-[0.04em] text-[#A1A1AA] whitespace-nowrap"
+                    >
+                      Date
+                    </th>
+                    <th
+                      scope="col"
+                      className="px-4 sm:px-6 py-3.5 text-[12px] font-semibold uppercase tracking-[0.04em] text-[#A1A1AA] whitespace-nowrap"
+                    >
+                      Désignation / Motif
+                    </th>
+                    <th
+                      scope="col"
+                      className="px-4 sm:px-6 py-3.5 text-[12px] font-semibold uppercase tracking-[0.04em] text-[#A1A1AA] whitespace-nowrap"
+                    >
+                      Flux
+                    </th>
+                    <th
+                      scope="col"
+                      className="px-4 sm:px-6 py-3.5 text-[12px] font-semibold uppercase tracking-[0.04em] text-[#A1A1AA] whitespace-nowrap"
+                    >
+                      Nature
+                    </th>
+                    <th
+                      scope="col"
+                      className="px-4 sm:px-6 py-3.5 text-[12px] font-semibold uppercase tracking-[0.04em] text-[#A1A1AA] whitespace-nowrap"
+                    >
+                      Moyen
+                    </th>
+                    <th
+                      scope="col"
+                      className="px-4 sm:px-6 py-3.5 text-right text-[12px] font-semibold uppercase tracking-[0.04em] text-[#A1A1AA] whitespace-nowrap"
+                    >
+                      Montant
+                    </th>
+                    <th
+                      scope="col"
+                      className="px-4 sm:px-6 py-3.5 text-right text-[12px] font-semibold uppercase tracking-[0.04em] text-[#A1A1AA] whitespace-nowrap"
+                    >
+                      Actions
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#222732]">
+                  {paginatedData.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-6 py-12 text-center text-[14px] text-[#A1A1AA]">
+                        Aucune opération enregistrée pour cette sélection.
+                      </td>
+                    </tr>
+                  ) : (
+                    paginatedData.map((op) => (
+                      <tr key={op.id} className="hover:bg-[#1E232E]/60 transition-colors">
+                        <td className="px-4 sm:px-6 py-3.5 text-[13px] text-[#D4D4D8] tabular-nums whitespace-nowrap">
+                          {formatFrenchDate(op.date) || op.date}
+                        </td>
+                        <td className="px-4 sm:px-6 py-3.5 max-w-[260px]">
+                          <span
+                            title={op.description}
+                            className="text-[14px] font-medium text-[#F4F4F5] block truncate"
+                          >
+                            {op.description || '—'}
+                          </span>
+                        </td>
+                        <td className="px-4 sm:px-6 py-3.5 whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md border text-[12px] font-medium ${
+                              op.type === 'entrée'
+                                ? 'border-[#16A34A]/35 bg-[#16A34A]/12 text-[#86EFAC]'
+                                : 'border-[#DC2626]/35 bg-[#DC2626]/12 text-[#FCA5A5]'
+                            }`}
+                          >
+                            {op.type === 'entrée' ? 'Entrée' : 'Sortie'}
+                          </span>
+                        </td>
+                        <td className="px-4 sm:px-6 py-3.5 text-[13px] text-[#D4D4D8] whitespace-nowrap">
+                          {op.categorie}
+                        </td>
+                        <td className="px-4 sm:px-6 py-3.5 whitespace-nowrap">
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-md border border-[#2E3442] bg-[#1E232E] text-[12px] font-medium text-[#D4D4D8]">
+                            {MOYEN_LABELS[op.moyen_paiement] ?? op.moyen_paiement}
+                          </span>
+                        </td>
+                        <td
+                          className={`px-4 sm:px-6 py-3.5 text-right text-[14px] font-semibold tabular-nums whitespace-nowrap ${
+                            op.type === 'entrée' ? 'text-[#86EFAC]' : 'text-[#FCA5A5]'
+                          }`}
+                        >
+                          {op.type === 'entrée' ? '+' : '−'} {formatCurrency(op.montant, op.devise)}
+                        </td>
+                        <td className="px-4 sm:px-6 py-3.5 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1">
+                            <button
+                              type="button"
+                              onClick={() => openEdit(op)}
+                              aria-label={`Modifier l'opération ${op.description}`}
+                              className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] lg:min-w-[36px] lg:min-h-[36px] rounded-lg text-[#B5BCCB] hover:text-white hover:bg-[#1E232E] cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+                            >
+                              <Pencil size={15} aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openDelete(op)}
+                              aria-label={`Supprimer l'opération ${op.description}`}
+                              className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] lg:min-w-[36px] lg:min-h-[36px] rounded-lg text-[#B5BCCB] hover:text-[#FCA5A5] hover:bg-[#DC2626]/12 cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F87171]"
+                            >
+                              <Trash2 size={15} aria-hidden="true" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {lastPage > 1 && <Pagination meta={paginationMeta} onPageChange={setCurrentPage} />}
+          </div>
+        </div>
+
+        {/* ── Modale : Encaisser / Décaisser / Modifier ── */}
+        <AdminModal
+          isOpen={modal === 'encaisser' || modal === 'decaisser' || modal === 'edit'}
+          onClose={() => !operationForm.processing && closeModal()}
+          title={
+            modal === 'encaisser'
+              ? "Encaisser un flux d'entrée"
+              : modal === 'decaisser'
+                ? 'Décaisser un flux de sortie'
+                : "Modifier l'opération"
+          }
+          subtitle="Renseignez la date, le montant, la devise et la nature comptable."
+          size="md"
+          footer={
+            <>
+              <button
+                type="button"
                 onClick={closeModal}
-                className="px-5 py-2.5 rounded-xl text-xs bg-slate-800 hover:bg-slate-700 text-white font-bold transition-colors border border-slate-700"
+                className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-lg border border-[#2E3442] bg-[#161920] text-[13px] font-medium text-[#D4D4D8] hover:border-[#4B5563] hover:text-white cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
               >
                 Annuler
               </button>
               <button
+                type="submit"
+                form={opFormId}
+                disabled={operationForm.processing}
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-lg bg-[#C35100] text-white text-[13px] font-semibold hover:bg-[#9A3412] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+              >
+                {operationForm.processing ? (
+                  <>
+                    <Loader2
+                      size={15}
+                      aria-hidden="true"
+                      className="animate-spin motion-reduce:animate-none"
+                    />
+                    <span>Enregistrement…</span>
+                  </>
+                ) : (
+                  <>
+                    <Check size={15} aria-hidden="true" />
+                    <span>{modal === 'edit' ? 'Enregistrer' : "Confirmer l'opération"}</span>
+                  </>
+                )}
+              </button>
+            </>
+          }
+        >
+          <form id={opFormId} onSubmit={handleSave} className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label
+                  htmlFor={`${uid}-op-date`}
+                  className="flex items-center gap-1.5 text-[13px] font-medium text-[#D4D4D8] mb-1.5"
+                >
+                  <Calendar size={13} aria-hidden="true" className="text-[#A1A1AA]" />
+                  <span>
+                    Date{' '}
+                    <span aria-hidden="true" className="text-[#F87171]">
+                      *
+                    </span>
+                  </span>
+                </label>
+                <input
+                  id={`${uid}-op-date`}
+                  name="date"
+                  type="date"
+                  required
+                  value={operationForm.data.date}
+                  onChange={(e) => operationForm.setData('date', e.target.value)}
+                  aria-invalid={Boolean(operationForm.errors.date)}
+                  aria-describedby={operationForm.errors.date ? `${uid}-op-date-err` : undefined}
+                  className={`${getFieldClass(operationForm.errors.date)} cursor-pointer`}
+                />
+                {operationForm.errors.date && (
+                  <p
+                    id={`${uid}-op-date-err`}
+                    role="alert"
+                    className="mt-1.5 flex items-center gap-1.5 text-[12px] font-medium text-[#FCA5A5]"
+                  >
+                    <AlertCircle size={13} aria-hidden="true" className="shrink-0" />
+                    <span>{operationForm.errors.date}</span>
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor={`${uid}-op-montant`}
+                  className="block text-[13px] font-medium text-[#D4D4D8] mb-1.5"
+                >
+                  Montant{' '}
+                  <span aria-hidden="true" className="text-[#F87171]">
+                    *
+                  </span>
+                </label>
+                <input
+                  id={`${uid}-op-montant`}
+                  name="montant"
+                  type="number"
+                  inputMode="decimal"
+                  min="0.01"
+                  step="any"
+                  required
+                  placeholder="Ex. 500…"
+                  value={operationForm.data.montant}
+                  onChange={(e) => {
+                    operationForm.setData('montant', e.target.value)
+                    if (operationForm.errors.montant) operationForm.clearErrors('montant')
+                  }}
+                  aria-invalid={Boolean(operationForm.errors.montant)}
+                  aria-describedby={
+                    operationForm.errors.montant ? `${uid}-op-montant-err` : undefined
+                  }
+                  className={`${getFieldClass(operationForm.errors.montant)} font-semibold tabular-nums`}
+                />
+                {operationForm.errors.montant && (
+                  <p
+                    id={`${uid}-op-montant-err`}
+                    role="alert"
+                    className="mt-1.5 flex items-center gap-1.5 text-[12px] font-medium text-[#FCA5A5]"
+                  >
+                    <AlertCircle size={13} aria-hidden="true" className="shrink-0" />
+                    <span>{operationForm.errors.montant}</span>
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label
+                  htmlFor={`${uid}-op-devise`}
+                  className="block text-[13px] font-medium text-[#D4D4D8] mb-1.5"
+                >
+                  Devise
+                </label>
+                <select
+                  id={`${uid}-op-devise`}
+                  name="devise"
+                  value={operationForm.data.devise}
+                  onChange={(e) =>
+                    operationForm.setData('devise', e.target.value as 'USD' | 'CDF' | 'EUR')
+                  }
+                  aria-invalid={Boolean(operationForm.errors.devise)}
+                  aria-describedby={
+                    operationForm.errors.devise ? `${uid}-op-devise-err` : undefined
+                  }
+                  className={`${getFieldClass(operationForm.errors.devise)} cursor-pointer`}
+                >
+                  {DEVISES.map((dev) => (
+                    <option key={dev} value={dev} className="bg-[#0F1115] text-[#F4F4F5]">
+                      {dev}
+                    </option>
+                  ))}
+                </select>
+                {operationForm.errors.devise && (
+                  <p
+                    id={`${uid}-op-devise-err`}
+                    role="alert"
+                    className="mt-1.5 text-[12px] font-medium text-[#FCA5A5]"
+                  >
+                    {operationForm.errors.devise}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor={`${uid}-op-moyen`}
+                  className="block text-[13px] font-medium text-[#D4D4D8] mb-1.5"
+                >
+                  Moyen
+                </label>
+                <select
+                  id={`${uid}-op-moyen`}
+                  name="moyenPaiement"
+                  value={operationForm.data.moyenPaiement}
+                  onChange={(e) => operationForm.setData('moyenPaiement', e.target.value)}
+                  aria-invalid={Boolean(operationForm.errors.moyenPaiement)}
+                  aria-describedby={
+                    operationForm.errors.moyenPaiement ? `${uid}-op-moyen-err` : undefined
+                  }
+                  className={`${getFieldClass(operationForm.errors.moyenPaiement)} cursor-pointer`}
+                >
+                  {MOYENS_PAIEMENT.map((mp) => (
+                    <option key={mp.value} value={mp.value} className="bg-[#0F1115] text-[#F4F4F5]">
+                      {mp.label}
+                    </option>
+                  ))}
+                </select>
+                {operationForm.errors.moyenPaiement && (
+                  <p
+                    id={`${uid}-op-moyen-err`}
+                    role="alert"
+                    className="mt-1.5 text-[12px] font-medium text-[#FCA5A5]"
+                  >
+                    {operationForm.errors.moyenPaiement}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor={`${uid}-op-cat`}
+                  className="block text-[13px] font-medium text-[#D4D4D8] mb-1.5"
+                >
+                  Nature{' '}
+                  <span aria-hidden="true" className="text-[#F87171]">
+                    *
+                  </span>
+                </label>
+                <select
+                  id={`${uid}-op-cat`}
+                  name="financeCategoryId"
+                  value={operationForm.data.financeCategoryId}
+                  onChange={(e) => {
+                    operationForm.setData(
+                      'financeCategoryId',
+                      e.target.value === '' ? '' : Number(e.target.value)
+                    )
+                    if (operationForm.errors.financeCategoryId) {
+                      operationForm.clearErrors('financeCategoryId')
+                    }
+                  }}
+                  aria-invalid={Boolean(operationForm.errors.financeCategoryId)}
+                  aria-describedby={
+                    operationForm.errors.financeCategoryId ? `${uid}-op-cat-err` : undefined
+                  }
+                  className={`${getFieldClass(operationForm.errors.financeCategoryId)} cursor-pointer`}
+                >
+                  <option value="" className="bg-[#0F1115] text-[#A1A1AA]">
+                    Sélectionner
+                  </option>
+                  {(operationForm.data.type === 'entrée' ? categoriesEntree : categoriesSortie).map(
+                    (cat) => (
+                      <option key={cat.id} value={cat.id} className="bg-[#0F1115] text-[#F4F4F5]">
+                        {cat.name}
+                      </option>
+                    )
+                  )}
+                </select>
+                {operationForm.errors.financeCategoryId && (
+                  <p
+                    id={`${uid}-op-cat-err`}
+                    role="alert"
+                    className="mt-1.5 text-[12px] font-medium text-[#FCA5A5]"
+                  >
+                    {operationForm.errors.financeCategoryId}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor={`${uid}-op-desc`}
+                className="block text-[13px] font-medium text-[#D4D4D8] mb-1.5"
+              >
+                Description / Motif{' '}
+                <span aria-hidden="true" className="text-[#F87171]">
+                  *
+                </span>
+              </label>
+              <textarea
+                id={`${uid}-op-desc`}
+                name="description"
+                rows={3}
+                required
+                minLength={3}
+                maxLength={1000}
+                placeholder="Indiquez le motif précis de l'opération (3 caractères minimum)…"
+                value={operationForm.data.description}
+                onChange={(e) => {
+                  operationForm.setData('description', e.target.value)
+                  if (operationForm.errors.description) operationForm.clearErrors('description')
+                }}
+                aria-invalid={Boolean(operationForm.errors.description)}
+                aria-describedby={
+                  operationForm.errors.description ? `${uid}-op-desc-err` : undefined
+                }
+                className={`w-full rounded-lg border bg-[#0F1115] px-3.5 py-2.5 text-[14px] text-[#F4F4F5] placeholder:text-[#8B93A7] resize-none transition-colors focus-visible:outline-none focus-visible:ring-2 ${
+                  operationForm.errors.description
+                    ? 'border-[#F87171] focus-visible:ring-[#F87171]/40'
+                    : 'border-[#2E3442] focus:border-[#E06514] focus-visible:ring-[#E06514]/40'
+                }`}
+              />
+              {operationForm.errors.description && (
+                <p
+                  id={`${uid}-op-desc-err`}
+                  role="alert"
+                  className="mt-1.5 flex items-center gap-1.5 text-[12px] font-medium text-[#FCA5A5]"
+                >
+                  <AlertCircle size={13} aria-hidden="true" className="shrink-0" />
+                  <span>{operationForm.errors.description}</span>
+                </p>
+              )}
+            </div>
+          </form>
+        </AdminModal>
+
+        {/* ── Modale : Suppression opération ── */}
+        <AdminModal
+          isOpen={modal === 'delete' && Boolean(selectedOp)}
+          onClose={() => !isDeletingOp && closeModal()}
+          title="Supprimer l'opération"
+          size="sm"
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={closeModal}
+                disabled={isDeletingOp}
+                className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-lg border border-[#2E3442] bg-[#161920] text-[13px] font-medium text-[#D4D4D8] hover:border-[#4B5563] hover:text-white disabled:opacity-50 cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                onClick={handleDelete}
+                disabled={isDeletingOp}
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-lg bg-[#DC2626] text-white text-[13px] font-semibold hover:bg-[#B91C1C] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F87171]"
+              >
+                {isDeletingOp ? 'Suppression…' : 'Supprimer'}
+              </button>
+            </>
+          }
+        >
+          {selectedOp && (
+            <p className="text-[14px] text-[#D4D4D8] leading-relaxed">
+              Voulez-vous vraiment supprimer cette opération de{' '}
+              <strong className="font-semibold text-[#F4F4F5] tabular-nums">
+                {formatCurrency(selectedOp.montant, selectedOp.devise)}
+              </strong>{' '}
+              ({selectedOp.categorie}) ? Cette action est irréversible.
+            </p>
+          )}
+        </AdminModal>
+
+        {/* ── Modale : Natures d'opérations (Catégories) ── */}
+        <AdminModal
+          isOpen={modal === 'categories'}
+          onClose={() =>
+            !categoryForm.processing &&
+            deletingCatId === null &&
+            updatingCatId === null &&
+            closeModal()
+          }
+          title="Natures d'opérations"
+          subtitle="Gérez les catégories d'entrées et de sorties comptables."
+          size="lg"
+        >
+          <div className="space-y-6">
+            {editingCategoryError && (
+              <p
+                id={`${uid}-edit-fcat-err`}
+                role="alert"
+                className="flex items-center gap-1.5 text-[12px] font-medium text-[#FCA5A5]"
+              >
+                <AlertCircle size={13} aria-hidden="true" className="shrink-0" />
+                <span>{editingCategoryError}</span>
+              </p>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              {(
+                [
+                  {
+                    type: 'entrée' as const,
+                    heading: "Natures d'entrées",
+                    items: categoriesEntree,
+                    accent: 'text-[#86EFAC]',
+                  },
+                  {
+                    type: 'sortie' as const,
+                    heading: 'Natures de sorties',
+                    items: categoriesSortie,
+                    accent: 'text-[#FCA5A5]',
+                  },
+                ] as const
+              ).map((group) => (
+                <div key={group.type} className="space-y-2.5">
+                  <h3
+                    className={`text-[13px] font-semibold flex items-center gap-1.5 pb-2 border-b border-[#222732] ${group.accent}`}
+                  >
+                    {group.type === 'entrée' ? (
+                      <TrendingUp size={14} aria-hidden="true" />
+                    ) : (
+                      <TrendingDown size={14} aria-hidden="true" />
+                    )}
+                    <span>{group.heading}</span>
+                  </h3>
+
+                  <div className="max-h-56 overflow-y-auto space-y-1.5 pr-0.5">
+                    {group.items.length === 0 ? (
+                      <p className="text-[13px] text-[#A1A1AA] italic py-2">
+                        Aucune nature configurée.
+                      </p>
+                    ) : (
+                      group.items.map((cat) => (
+                        <div
+                          key={cat.id}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-[#262B36] bg-[#0F1115] px-3 py-2 min-h-[44px]"
+                        >
+                          {editingCategoryId === cat.id ? (
+                            <div className="flex items-center gap-1.5 flex-1">
+                              <label htmlFor={`${uid}-edit-fcat-${cat.id}`} className="sr-only">
+                                Renommer {cat.name}
+                              </label>
+                              <input
+                                id={`${uid}-edit-fcat-${cat.id}`}
+                                ref={(el) => {
+                                  if (el && document.activeElement !== el) el.focus()
+                                }}
+                                type="text"
+                                autoComplete="off"
+                                disabled={updatingCatId === cat.id}
+                                minLength={2}
+                                maxLength={100}
+                                value={editingCategoryName}
+                                onChange={(e) => {
+                                  setEditingCategoryName(e.target.value)
+                                  if (editingCategoryError) setEditingCategoryError(null)
+                                }}
+                                aria-invalid={Boolean(editingCategoryError)}
+                                aria-describedby={
+                                  editingCategoryError ? `${uid}-edit-fcat-err` : undefined
+                                }
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault()
+                                    handleUpdateCategory(cat.id, group.type)
+                                  }
+                                  if (e.key === 'Escape') {
+                                    e.preventDefault()
+                                    e.stopPropagation()
+                                    if (updatingCatId === null) cancelEditingCategory()
+                                  }
+                                }}
+                                className="flex-1 min-w-0 min-h-[36px] px-2.5 rounded-md border border-[#E06514] bg-[#161920] text-[13px] text-[#F4F4F5] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]/40"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateCategory(cat.id, group.type)}
+                                disabled={updatingCatId === cat.id}
+                                aria-label="Enregistrer le nouveau nom"
+                                className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] lg:min-w-[34px] lg:min-h-[34px] rounded-lg text-[#86EFAC] hover:bg-[#16A34A]/12 disabled:opacity-50 cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16A34A]"
+                              >
+                                {updatingCatId === cat.id ? (
+                                  <Loader2
+                                    size={14}
+                                    aria-hidden="true"
+                                    className="animate-spin motion-reduce:animate-none"
+                                  />
+                                ) : (
+                                  <Check size={14} aria-hidden="true" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={cancelEditingCategory}
+                                disabled={updatingCatId === cat.id}
+                                aria-label="Annuler la modification"
+                                className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] lg:min-w-[34px] lg:min-h-[34px] rounded-lg text-[#B5BCCB] hover:text-white hover:bg-[#1E232E] disabled:opacity-50 cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+                              >
+                                <X size={14} aria-hidden="true" />
+                              </button>
+                            </div>
+                          ) : confirmDeleteCatId === cat.id ? (
+                            <div className="flex items-center justify-between gap-2 flex-1">
+                              <span className="text-[12px] text-[#FCA5A5] truncate">
+                                Supprimer « {cat.name} » ?
+                              </span>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => confirmDeleteCategory(cat.id)}
+                                  disabled={deletingCatId === cat.id}
+                                  className="inline-flex items-center justify-center min-h-[44px] lg:min-h-[36px] px-3 rounded-md bg-[#DC2626] text-white text-[12px] font-semibold hover:bg-[#B91C1C] disabled:opacity-50 cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F87171]"
+                                >
+                                  {deletingCatId === cat.id ? '…' : 'Oui'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteCatId(null)}
+                                  disabled={deletingCatId === cat.id}
+                                  className="inline-flex items-center justify-center min-h-[44px] lg:min-h-[36px] px-3 rounded-md border border-[#2E3442] text-[#D4D4D8] text-[12px] hover:text-white cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+                                >
+                                  Non
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <>
+                              <span className="text-[13px] font-medium text-[#F4F4F5] truncate">
+                                {cat.name}
+                              </span>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => startEditingCategory(cat.id, cat.name)}
+                                  aria-label={`Renommer ${cat.name}`}
+                                  className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] lg:min-w-[34px] lg:min-h-[34px] rounded-lg text-[#B5BCCB] hover:text-white hover:bg-[#1E232E] cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+                                >
+                                  <Pencil size={13} aria-hidden="true" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteCatId(cat.id)}
+                                  aria-label={`Supprimer ${cat.name}`}
+                                  className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] lg:min-w-[34px] lg:min-h-[34px] rounded-lg text-[#B5BCCB] hover:text-[#FCA5A5] hover:bg-[#DC2626]/12 cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F87171]"
+                                >
+                                  <Trash2 size={13} aria-hidden="true" />
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Création d'une nouvelle nature */}
+            <form
+              onSubmit={handleAddCategory}
+              className="rounded-xl border border-[#262B36] bg-[#0F1115] p-4 space-y-3"
+            >
+              <h4 className="text-[13px] font-semibold text-[#F4F4F5]">
+                Créer une nouvelle nature
+              </h4>
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                <div className="flex-1 min-w-0">
+                  <label htmlFor={`${uid}-new-fcat`} className="sr-only">
+                    Nom de la nouvelle nature
+                  </label>
+                  <input
+                    id={`${uid}-new-fcat`}
+                    name="categoryName"
+                    type="text"
+                    autoComplete="off"
+                    required
+                    minLength={2}
+                    maxLength={100}
+                    placeholder="Ex. Offrandes spéciales, Fournitures…"
+                    value={categoryForm.data.name}
+                    onChange={(e) => categoryForm.setData('name', e.target.value)}
+                    aria-invalid={Boolean(categoryForm.errors.name)}
+                    aria-describedby={categoryForm.errors.name ? `${uid}-new-fcat-err` : undefined}
+                    className={getFieldClass(categoryForm.errors.name)}
+                  />
+                  {categoryForm.errors.name && (
+                    <p
+                      id={`${uid}-new-fcat-err`}
+                      role="alert"
+                      className="mt-1.5 text-[12px] font-medium text-[#FCA5A5]"
+                    >
+                      {categoryForm.errors.name}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex gap-2 shrink-0">
+                  <label htmlFor={`${uid}-new-fcat-type`} className="sr-only">
+                    Flux de la nature
+                  </label>
+                  <select
+                    id={`${uid}-new-fcat-type`}
+                    name="categoryType"
+                    value={categoryForm.data.type}
+                    onChange={(e) =>
+                      categoryForm.setData('type', e.target.value as 'entrée' | 'sortie')
+                    }
+                    className={`${getFieldClass()} cursor-pointer`}
+                  >
+                    <option value="entrée" className="bg-[#0F1115] text-[#F4F4F5]">
+                      Entrée (Revenu)
+                    </option>
+                    <option value="sortie" className="bg-[#0F1115] text-[#F4F4F5]">
+                      Sortie (Dépense)
+                    </option>
+                  </select>
+
+                  <button
+                    type="submit"
+                    disabled={categoryForm.processing || categoryForm.data.name.trim().length < 2}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-lg bg-[#C35100] text-white text-[13px] font-semibold hover:bg-[#9A3412] disabled:opacity-50 cursor-pointer transition-colors touch-manipulation shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+                  >
+                    <Plus size={15} aria-hidden="true" />
+                    <span>Ajouter</span>
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </AdminModal>
+
+        {/* ── Modale : Configuration du rapport PDF ── */}
+        <AdminModal
+          isOpen={modal === 'rapport'}
+          onClose={closeModal}
+          title="Générer un rapport PDF"
+          subtitle="Sélectionnez la période à inclure dans l'état A4 paysage."
+          size="sm"
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={closeModal}
+                className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-lg border border-[#2E3442] bg-[#161920] text-[13px] font-medium text-[#D4D4D8] hover:border-[#4B5563] hover:text-white cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
                 onClick={launchPrint}
                 disabled={reportOperations.length === 0}
-                className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs bg-primary hover:bg-primary/90 text-white font-bold transition-colors shadow-md shadow-primary/20 disabled:opacity-40 disabled:cursor-not-allowed"
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-lg bg-[#C35100] text-white text-[13px] font-semibold hover:bg-[#9A3412] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514]"
               >
-                <Printer size={13} />
-                Imprimer / PDF
+                <Printer size={15} aria-hidden="true" />
+                <span>Imprimer / PDF</span>
               </button>
+            </>
+          }
+        >
+          <div className="space-y-4">
+            <div>
+              <label
+                htmlFor={`${uid}-rpt-period`}
+                className="block text-[13px] font-medium text-[#D4D4D8] mb-1.5"
+              >
+                Type de période
+              </label>
+              <select
+                id={`${uid}-rpt-period`}
+                value={rptFilter}
+                onChange={(e) => setRptFilter(e.target.value as RptFilter)}
+                className={`${getFieldClass()} cursor-pointer`}
+              >
+                <option value="today" className="bg-[#0F1115] text-[#F4F4F5]">
+                  Aujourd'hui
+                </option>
+                <option value="week" className="bg-[#0F1115] text-[#F4F4F5]">
+                  7 derniers jours
+                </option>
+                <option value="month-year" className="bg-[#0F1115] text-[#F4F4F5]">
+                  Mois / Année
+                </option>
+                <option value="year" className="bg-[#0F1115] text-[#F4F4F5]">
+                  Année entière
+                </option>
+              </select>
+            </div>
+
+            {(rptFilter === 'month-year' || rptFilter === 'year') && (
+              <div>
+                <label
+                  htmlFor={`${uid}-rpt-year`}
+                  className="block text-[13px] font-medium text-[#D4D4D8] mb-1.5"
+                >
+                  Année
+                </label>
+                {availableYears.length === 0 ? (
+                  <p className="text-[13px] text-[#A1A1AA] italic">Aucune opération en base.</p>
+                ) : (
+                  <select
+                    id={`${uid}-rpt-year`}
+                    value={rptYear}
+                    onChange={(e) => setRptYear(Number(e.target.value))}
+                    className={`${getFieldClass()} cursor-pointer`}
+                  >
+                    {availableYears.map((yr) => (
+                      <option key={yr} value={yr} className="bg-[#0F1115] text-[#F4F4F5]">
+                        {yr}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            )}
+
+            {rptFilter === 'month-year' && (
+              <div>
+                <label
+                  htmlFor={`${uid}-rpt-month`}
+                  className="block text-[13px] font-medium text-[#D4D4D8] mb-1.5"
+                >
+                  Mois
+                </label>
+                {availableMonths.length === 0 ? (
+                  <p className="text-[13px] text-[#A1A1AA] italic">
+                    Aucune opération pour {rptYear}.
+                  </p>
+                ) : (
+                  <select
+                    id={`${uid}-rpt-month`}
+                    value={rptMonth ?? ''}
+                    onChange={(e) =>
+                      setRptMonth(e.target.value === '' ? null : Number(e.target.value))
+                    }
+                    className={`${getFieldClass()} cursor-pointer`}
+                  >
+                    <option value="" className="bg-[#0F1115] text-[#F4F4F5]">
+                      Toute l'année {rptYear}
+                    </option>
+                    {availableMonths.map((m) => (
+                      <option key={m} value={m} className="bg-[#0F1115] text-[#F4F4F5]">
+                        {MOIS_FR_LONG[m - 1]} {rptYear}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            )}
+
+            {hasNonDefaultJournalFilters && (
+              <label className="flex items-start gap-2.5 rounded-lg border border-[#2E3442] bg-[#0F1115] p-3 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={rptApplyActiveFilters}
+                  onChange={(e) => setRptApplyActiveFilters(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 accent-[#C35100] rounded cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06514] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0F1115]"
+                />
+                <span className="text-[13px] text-[#D4D4D8] leading-snug">
+                  Appliquer les filtres actifs du journal (flux / moyen de paiement)
+                </span>
+              </label>
+            )}
+
+            <div className="rounded-lg border border-[#262B36] bg-[#0F1115] p-3.5 space-y-1">
+              <p className="text-[12px] font-medium text-[#A1A1AA]">Aperçu du rapport</p>
+              <p className="text-[14px] font-semibold text-[#F4F4F5]">{reportPeriodLabel}</p>
+              <p className="text-[12px] text-[#A1A1AA] tabular-nums">
+                {reportOperations.length} opération{reportOperations.length > 1 ? 's' : ''} ·{' '}
+                <span className="text-[#86EFAC]">
+                  Entrées : {formatCurrency(Math.round(reportStats.entrees.equivalent), 'USD')}
+                </span>{' '}
+                ·{' '}
+                <span className="text-[#FCA5A5]">
+                  Sorties : {formatCurrency(Math.round(reportStats.sorties.equivalent), 'USD')}
+                </span>
+              </p>
             </div>
           </div>
-        </div>
-      )}
+        </AdminModal>
+      </AdminLayout>
 
-      {/* ── Composant d'impression PDF (masqué à l'écran, visible lors de window.print()) ── */}
+      {/* ── Composant dédié à l'impression A4 paysage ── */}
       <FinanceReportPrint
         operations={reportOperations}
         stats={reportStats}
         periodLabel={reportPeriodLabel}
         rates={rates}
+        activeFiltersLabel={reportActiveFiltersLabel}
       />
     </>
   )

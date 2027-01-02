@@ -1,12 +1,32 @@
-import { useState } from 'react'
-import { Head, Link } from '@inertiajs/react'
-import { ArrowLeft, Calendar, MapPin, Clock, Link2, Check } from 'lucide-react'
+import { useState, useEffect, useRef } from 'react'
+import { Head, Link, usePage } from '@inertiajs/react'
+import {
+  ArrowLeft,
+  ArrowRight,
+  CalendarDays,
+  Clock,
+  MapPin,
+  Link2,
+  Check,
+  Images,
+  MessageCircle,
+  Share2,
+} from 'lucide-react'
+import { getOptimizedCloudinaryUrl } from '~/utils/cloudinary'
+import { formatTitle, handleThumbnailError, sanitizeMediaUrl } from '~/utils/media'
 
-interface Event {
+type EventStatus = 'ongoing' | 'upcoming' | 'past' | 'cancelled'
+
+interface PublicEvent {
+  id?: number
   title: string
   slug: string
-  status: 'ongoing' | 'upcoming' | 'past'
+  status: EventStatus
   date: string
+  dateLabel?: string
+  timeLabel?: string
+  dateIso?: string | null
+  endDateIso?: string | null
   location: string
   description: string
   content: string
@@ -14,79 +34,117 @@ interface Event {
   image: string
 }
 
-interface Props {
-  event: Event
+interface RelatedAlbum {
+  id: number
+  title: string
+  slug: string
+  coverImg: string | null
+  imgNber: number
 }
 
-export default function DetailEvenement({ event }: Props) {
+interface SiblingEvent {
+  title: string
+  slug: string | null
+}
+
+interface Props {
+  event: PublicEvent
+  relatedAlbum?: RelatedAlbum | null
+  prevEvent?: SiblingEvent | null
+  nextEvent?: SiblingEvent | null
+}
+
+const DEFAULT_PLACE = "Temple de l'Église — Av. Zoao n°25, Matonge, Kinshasa"
+
+const STATUS_BADGE: Record<EventStatus, { label: string; className: string }> = {
+  ongoing: {
+    label: 'En cours',
+    className: 'border-[#C35100] bg-[#C35100] text-white',
+  },
+  upcoming: {
+    label: 'À venir',
+    className: 'border-[#EED2BE] bg-[#FDF3EC] text-[#9A3412]',
+  },
+  past: {
+    label: 'Passé',
+    className: 'border-[#DFD8CE] bg-[#F4F1EC] text-[#57534E]',
+  },
+  cancelled: {
+    label: 'Annulé',
+    className: 'border-[#DFD8CE] bg-[#F4F1EC] text-[#57534E]',
+  },
+}
+
+export default function DetailEvenement({
+  event,
+  relatedAlbum = null,
+  prevEvent = null,
+  nextEvent = null,
+}: Props) {
+  const { props } = usePage<{ appUrl?: string; canonicalUrl?: string }>()
   const [copied, setCopied] = useState(false)
+  const copyTimerRef = useRef<number | null>(null)
 
-  const statusLabels = {
-    ongoing: { label: 'En cours', color: 'bg-green-500' },
-    upcoming: { label: 'À venir', color: 'bg-primary' },
-    past: { label: 'Passé', color: 'bg-slate-400' },
-  }
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+    }
+  }, [])
 
-  // Helper pour garantir des URLs absolues (exigées par Facebook, X, LinkedIn, WhatsApp)
-  const getAbsoluteUrl = (path?: string) => {
-    if (!path) return 'https://www.philamdt.church/mdt-banner.jpg'
-    if (path.startsWith('http://') || path.startsWith('https://')) return path
-    const origin =
-      typeof window !== 'undefined' &&
-      window.location.origin.includes('http') &&
-      !window.location.origin.includes('localhost') &&
-      !window.location.origin.includes('127.0.0.1')
-        ? window.location.origin
-        : 'https://www.philamdt.church'
-    return `${origin}${path.startsWith('/') ? '' : '/'}${path}`
-  }
+  const formattedTitle = formatTitle(event.title)
+  const trimmedDesc = event.description?.trim() || ''
+  const safeImg = sanitizeMediaUrl(event.image)
+  const statusMeta = STATUS_BADGE[event.status] ?? STATUS_BADGE.past
+  const dateText = event.dateLabel || event.date || 'Date à confirmer'
+  const timeText = event.timeLabel || 'Horaire à confirmer'
+  const placeText = event.location?.trim() || DEFAULT_PLACE
+  const isUpcomingOrOngoing = event.status === 'upcoming' || event.status === 'ongoing'
 
-  // URL canonique et publique de l'événement (Facebook/X exigent une URL publiquement accessible)
-  const isLocal =
-    typeof window !== 'undefined' &&
-    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+  const paragraphs = (event.content || '')
+    .split(/\r?\n\s*\r?\n/)
+    .map((p) => p.trim())
+    .filter(Boolean)
 
-  const publicPageUrl = isLocal
-    ? `https://www.philamdt.church/evenements/${event.slug}`
-    : typeof window !== 'undefined'
-      ? window.location.href
-      : `https://www.philamdt.church/evenements/${event.slug}`
+  // Canonical URL & absolute OG image
+  const baseOrigin = (props.appUrl || 'https://philamdt.church').replace(/\/+$/, '')
+  const publicPageUrl = `${baseOrigin}/evenements/${encodeURIComponent(event.slug)}`
+  const absoluteImageUrl = safeImg
+    ? safeImg.startsWith('http://') || safeImg.startsWith('https://')
+      ? safeImg
+      : `${baseOrigin}${safeImg.startsWith('/') ? '' : '/'}${safeImg}`
+    : `${baseOrigin}/mdt-banner.jpg`
 
-  const absoluteImageUrl = getAbsoluteUrl(event.image)
-  const shareText = `${event.title} — ${event.description ? event.description.slice(0, 120) : ''}`
+  const shareText = trimmedDesc
+    ? `${formattedTitle} — ${trimmedDesc.slice(0, 120)}`
+    : formattedTitle
 
   const shareLinks = {
+    whatsapp: `https://wa.me/?text=${encodeURIComponent(`${shareText}\n${publicPageUrl}`)}`,
     facebook: `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(publicPageUrl)}`,
-    linkedin: `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(publicPageUrl)}`,
     x: `https://x.com/intent/tweet?url=${encodeURIComponent(publicPageUrl)}&text=${encodeURIComponent(shareText)}`,
   }
 
-  const handleShare = async (platform: 'facebook' | 'linkedin' | 'x') => {
-    // Si l'API Web Share est dispo sur mobile, on l'utilise pour une intégration native parfaite
-    if (
-      typeof navigator !== 'undefined' &&
-      navigator.share &&
-      /Mobi|Android/i.test(navigator.userAgent)
-    ) {
+  const handleNativeShare = async () => {
+    if (typeof navigator !== 'undefined' && navigator.share) {
       try {
         await navigator.share({
-          title: event.title,
+          title: formattedTitle,
           text: shareText,
           url: publicPageUrl,
         })
         return
       } catch {
-        // Fallback sur le lien web classique si l'utilisateur annule
+        // User cancelled native share sheet
       }
     }
-    window.open(shareLinks[platform], '_blank', 'noopener,noreferrer,width=600,height=500')
+    await handleCopy()
   }
 
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(publicPageUrl)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2500)
     } catch {
       const el = document.createElement('input')
       el.value = publicPageUrl
@@ -94,251 +152,394 @@ export default function DetailEvenement({ event }: Props) {
       el.select()
       document.execCommand('copy')
       document.body.removeChild(el)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2500)
     }
+    setCopied(true)
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = window.setTimeout(() => setCopied(false), 2500)
   }
+
+  const safeAlbumCover = relatedAlbum ? sanitizeMediaUrl(relatedAlbum.coverImg) : null
 
   return (
     <>
-      <Head title={`${event.title} - Phila Maison de Témoignages`}>
+      <Head title={`${formattedTitle} — Événements — Phila MDT`}>
         <meta
           name="description"
           content={
-            event.description
-              ? event.description.slice(0, 160)
-              : `Détails de l'événement "${event.title}" organisé par la Phila Maison de Témoignages.`
+            trimmedDesc
+              ? trimmedDesc.slice(0, 160)
+              : `Détails de l'événement « ${formattedTitle} » organisé par Phila Maison de Témoignages.`
           }
         />
-        {/* Open Graph — partage réseaux sociaux (FB, LinkedIn, WhatsApp) */}
         <meta property="og:type" content="article" />
         <meta property="og:site_name" content="Phila Maison de Témoignages" />
         <meta property="og:url" content={publicPageUrl} />
-        <meta property="og:title" content={event.title} />
+        <meta property="og:title" content={formattedTitle} />
         <meta
           property="og:description"
           content={
-            event.description
-              ? event.description.slice(0, 200)
-              : `Événement organisé par Phila Maison de Témoignages.`
+            trimmedDesc
+              ? trimmedDesc.slice(0, 200)
+              : 'Événement organisé par Phila Maison de Témoignages.'
           }
         />
         <meta property="og:image" content={absoluteImageUrl} />
-        <meta property="og:image:secure_url" content={absoluteImageUrl} />
-        <meta property="og:image:width" content="1200" />
-        <meta property="og:image:height" content="630" />
+        {absoluteImageUrl.startsWith('https://') && (
+          <meta property="og:image:secure_url" content={absoluteImageUrl} />
+        )}
 
-        {/* Twitter Card (X) */}
         <meta name="twitter:card" content="summary_large_image" />
         <meta name="twitter:url" content={publicPageUrl} />
-        <meta name="twitter:title" content={event.title} />
+        <meta name="twitter:title" content={formattedTitle} />
         <meta
           name="twitter:description"
           content={
-            event.description
-              ? event.description.slice(0, 200)
-              : `Événement organisé par Phila Maison de Témoignages.`
+            trimmedDesc
+              ? trimmedDesc.slice(0, 200)
+              : 'Événement organisé par Phila Maison de Témoignages.'
           }
         />
         <meta name="twitter:image" content={absoluteImageUrl} />
       </Head>
 
-      <main className="bg-white min-h-screen">
-        {/* Banner Section */}
-        <div className="relative h-[45vh] md:h-[60vh] overflow-hidden">
-          <img src={event.image} alt={event.title} className="w-full h-full object-cover" />
-          <div className="absolute inset-0 bg-gradient-to-b from-black/55 via-[#7a3218]/35 to-[#5b2010]/75" />
-
-          <div className="absolute bottom-0 left-0 right-0 p-6 md:p-16">
-            <div className="max-w-5xl mx-auto space-y-6">
+      <div className="min-h-screen bg-[#F8F6F2] text-[#1C1917]">
+        {/* Editorial Header (white block) */}
+        <section className="bg-white border-b border-[#E6E0D6] pt-6 pb-8 sm:pt-8 sm:pb-12">
+          <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+            <nav aria-label="Fil d'Ariane">
               <Link
                 href="/evenements"
-                className="inline-flex items-center gap-2 text-white/80 hover:text-white transition-colors text-sm font-bold group"
+                className="inline-flex items-center gap-2 min-h-[44px] -ml-1 px-1 text-[14px] font-semibold text-[#57534E] hover:text-[#9A3412] transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] rounded-md"
               >
-                <ArrowLeft size={16} className="group-hover:-translate-x-1 transition-transform" />
-                Retour à l'agenda
+                <ArrowLeft size={16} strokeWidth={2} aria-hidden="true" />
+                <span>Tous les événements</span>
               </Link>
+            </nav>
 
-              <div className="space-y-4">
+            <div className="space-y-3 max-w-3xl">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center rounded-md border border-[#EED2BE] bg-[#FDF3EC] px-2.5 py-0.5 text-[13px] font-semibold text-[#9A3412]">
+                  {event.tag || 'Événement'}
+                </span>
                 <span
-                  className={`${statusLabels[event.status].color} text-white text-[10px] md:text-xs font-black px-4 py-2 rounded-xl uppercase tracking-widest inline-block shadow-lg`}
+                  className={`inline-flex items-center rounded-md border px-2.5 py-0.5 text-[12px] font-semibold ${statusMeta.className}`}
                 >
-                  {statusLabels[event.status].label}
+                  {statusMeta.label}
                 </span>
-                <h1 className="text-3xl md:text-5xl lg:text-7xl font-black font-serif text-white leading-tight max-w-4xl">
-                  {event.title}
-                </h1>
               </div>
-            </div>
-          </div>
-        </div>
 
-        {/* content Section */}
-        <section className="py-16 md:py-24 px-6">
-          <div className="max-w-5xl mx-auto grid lg:grid-cols-12 gap-16 items-start">
-            {/* Left Content */}
-            <div className="lg:col-span-8 space-y-12">
-              <div className="prose prose-slate prose-lg max-w-none">
-                <h2 className="text-2xl md:text-4xl font-black font-serif text-slate-900 mb-8 pb-4 border-b border-slate-100">
-                  Détails de l'événement
-                </h2>
-                <p className="text-slate-600 text-xl font-medium leading-relaxed italic mb-8">
-                  {event.description}
+              <h1
+                className="font-bold text-[#1C1917] leading-[1.1] tracking-[-0.025em] text-balance"
+                style={{ fontSize: 'clamp(1.875rem, 1.3rem + 2.2vw, 3rem)' }}
+              >
+                {formattedTitle}
+              </h1>
+
+              {trimmedDesc && (
+                <p className="text-[1.0625rem] sm:text-[1.125rem] text-[#44403C] leading-[1.6] max-w-[60ch]">
+                  {trimmedDesc}
                 </p>
-                <div className="text-slate-600 text-lg leading-relaxed whitespace-pre-wrap">
-                  {event.content}
-                </div>
-              </div>
-
-              {/* Share */}
-              <div className="pt-10 border-t border-slate-100 space-y-4">
-                <span className="font-bold text-slate-400 uppercase tracking-widest text-xs">
-                  Partager cet événement
-                </span>
-                <div className="flex flex-wrap gap-3">
-                  {/* Facebook */}
-                  <button
-                    onClick={() => handleShare('facebook')}
-                    aria-label="Partager sur Facebook"
-                    className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-[#1877F2] text-white font-bold text-sm hover:bg-[#1465d1] transition-all shadow-md hover:shadow-lg hover:-translate-y-0.5 cursor-pointer"
-                  >
-                    <svg
-                      width={17}
-                      height={17}
-                      viewBox="0 0 24 24"
-                      fill="currentColor"
-                      aria-hidden="true"
-                    >
-                      <path d="M22 12c0-5.52-4.48-10-10-10S2 6.48 2 12c0 4.84 3.44 8.87 8 9.8V15H8v-3h2V9.5C10 7.57 11.57 6 13.5 6H16v3h-2c-.55 0-1 .45-1 1v2h3v3h-3v6.95c5.05-.5 9-4.76 9-9.95z" />
-                    </svg>
-                    Facebook
-                  </button>
-
-                  {/* LinkedIn */}
-                  <button
-                    onClick={() => handleShare('linkedin')}
-                    aria-label="Partager sur LinkedIn"
-                    className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-[#0A66C2] text-white font-bold text-sm hover:bg-[#084d93] transition-all shadow-md hover:shadow-lg hover:-translate-y-0.5 cursor-pointer"
-                  >
-                    <svg
-                      width={17}
-                      height={17}
-                      viewBox="0 0 24 24"
-                      fill="currentColor"
-                      aria-hidden="true"
-                    >
-                      <path d="M19 3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14m-.5 15.5v-5.3a3.26 3.26 0 0 0-3.26-3.26c-.85 0-1.84.52-2.32 1.3v-1.11h-2.79v8.37h2.79v-4.93c0-.77.62-1.4 1.39-1.4a1.4 1.4 0 0 1 1.4 1.4v4.93h2.79M6.88 8.56a1.68 1.68 0 0 0 1.68-1.68c0-.93-.75-1.69-1.68-1.69a1.69 1.69 0 0 0-1.69 1.69c0 .93.76 1.68 1.69 1.68m1.39 9.94v-8.37H5.5v8.37h2.77z" />
-                    </svg>
-                    LinkedIn
-                  </button>
-
-                  {/* X / Twitter */}
-                  <button
-                    onClick={() => handleShare('x')}
-                    aria-label="Partager sur X"
-                    className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-black text-white font-bold text-sm hover:bg-slate-800 transition-all shadow-md hover:shadow-lg hover:-translate-y-0.5 cursor-pointer"
-                  >
-                    <svg
-                      width={17}
-                      height={17}
-                      viewBox="0 0 24 24"
-                      fill="currentColor"
-                      aria-hidden="true"
-                    >
-                      <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-4.714-6.231-5.401 6.231H2.74l7.73-8.835L1.254 2.25H8.08l4.259 5.63L18.244 2.25zm-1.161 17.52h1.833L7.084 4.126H5.117L17.083 19.77z" />
-                    </svg>
-                    X
-                  </button>
-
-                  {/* Copier le lien */}
-                  <button
-                    onClick={handleCopy}
-                    aria-label="Copier le lien"
-                    className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl font-bold text-sm transition-all shadow-md hover:shadow-lg hover:-translate-y-0.5 ${
-                      copied
-                        ? 'bg-green-500 text-white'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                    }`}
-                  >
-                    {copied ? <Check size={17} /> : <Link2 size={17} />}
-                    {copied ? 'Copié !' : 'Copier le lien'}
-                  </button>
-                </div>
-              </div>
+              )}
             </div>
 
-            {/* Right Sidebar */}
-            <div className="lg:col-span-4 sticky top-28">
-              <div className="bg-slate-50 rounded-[40px] p-10 border border-slate-100 shadow-sm space-y-10">
-                <div className="space-y-8">
-                  <h3 className="text-2xl font-bold font-serif text-slate-900 border-b pb-4 border-slate-200">
-                    Infos Pratiques
-                  </h3>
-
-                  <SidebarItem
-                    icon={<Calendar size={22} />}
-                    title="Date"
-                    desc={event.date.split('à')[0]}
-                  />
-                  <SidebarItem
-                    icon={<Clock size={22} />}
-                    title="Heure"
-                    desc={event.date.split('à')[1] || 'Toute la journée'}
-                  />
-                  <SidebarItem icon={<MapPin size={22} />} title="Lieu" desc={event.location} />
-                </div>
-
-                <div className="space-y-4 pt-6">
-                  <Link
-                    href="/contact"
-                    className="w-full h-14 bg-primary text-white font-bold rounded-2xl shadow-xl shadow-primary/20 hover:bg-primary-light transition-all flex items-center justify-center gap-2 group"
-                  >
-                    Nous Contacter
-                    <ArrowLeft
-                      className="rotate-180 group-hover:translate-x-1 transition-transform"
-                      size={18}
-                    />
-                  </Link>
-                  <p className="text-[10px] text-center text-slate-400 font-medium uppercase tracking-widest">
-                    Entrée libre selon disponibilité
-                  </p>
-                </div>
+            {safeImg && (
+              <div className="aspect-video w-full overflow-hidden rounded-xl border border-[#E6E0D6] bg-[#EAE4DA]">
+                <img
+                  src={getOptimizedCloudinaryUrl(safeImg, { width: 1280, crop: 'limit' })}
+                  alt={formattedTitle}
+                  width={1280}
+                  height={720}
+                  fetchPriority="high"
+                  onError={handleThumbnailError}
+                  className="w-full h-full object-cover"
+                />
               </div>
-            </div>
+            )}
           </div>
         </section>
 
-        {/* Map Placeholder Section */}
-        {/* <section className="bg-slate-50 border-y border-slate-100 overflow-hidden">
-          <div className="max-w-5xl mx-auto py-20 px-6 space-y-10">
-             <div className="flex justify-between items-end">
-                <div className="space-y-2">
-                   <h2 className="text-3xl font-bold font-serif">S'y rendre</h2>
-                   <p className="text-slate-500">Localisez le lieu de l'événement sur la carte.</p>
-                </div>
-                <button className="text-primary font-bold hover:underline text-sm uppercase tracking-widest">Calculer l'itinéraire</button>
-             </div>
-             <div className="h-96 rounded-[40px] bg-slate-200 shadow-inner flex items-center justify-center text-slate-400 italic">
-                <MapPin size={48} className="text-slate-300 mr-4" />
-                Plan interactif indisponible
-             </div>
-          </div>
-        </section> */}
-      </main>
-    </>
-  )
-}
+        {/* Main Content + Practical Info Sidebar (warm neutral #F8F6F2) */}
+        <section className="py-12 sm:py-16">
+          <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
+              {/* Reading Column */}
+              <div className="lg:col-span-8 space-y-8">
+                <div className="rounded-xl border border-[#E6E0D6] bg-white p-6 sm:p-8 space-y-5">
+                  <h2 className="text-[1.25rem] sm:text-[1.5rem] font-bold text-[#1C1917] leading-[1.25] pb-4 border-b border-[#ECE7DF]">
+                    Programme &amp; présentation
+                  </h2>
 
-function SidebarItem({ icon, title, desc }: any) {
-  return (
-    <div className="flex gap-6 items-start">
-      <div className="w-12 h-12 rounded-2xl bg-white text-primary shadow-sm flex items-center justify-center shrink-0">
-        {icon}
+                  {paragraphs.length > 0 ? (
+                    <div className="space-y-4 max-w-[65ch] text-[1rem] sm:text-[1.0625rem] text-[#44403C] leading-[1.65]">
+                      {paragraphs.map((paragraph, index) => (
+                        <p key={index} className="whitespace-pre-line">
+                          {paragraph}
+                        </p>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-[1rem] text-[#57534E] leading-[1.6] max-w-[60ch]">
+                      {trimmedDesc ||
+                        "Les informations détaillées de cet événement seront communiquées prochainement. N'hésitez pas à nous contacter pour toute question."}
+                    </p>
+                  )}
+                </div>
+
+                {/* Linked Photo Gallery (only when matched) */}
+                {relatedAlbum && (
+                  <div className="rounded-xl border border-[#E6E0D6] bg-white p-6 sm:p-8 space-y-4">
+                    <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#ECE7DF]">
+                      <h2 className="text-[1.125rem] sm:text-[1.25rem] font-bold text-[#1C1917]">
+                        Album photo associé
+                      </h2>
+                      <span className="text-[13px] text-[#57534E] tabular-nums">
+                        {relatedAlbum.imgNber} photo{relatedAlbum.imgNber !== 1 ? 's' : ''}
+                      </span>
+                    </div>
+
+                    <Link
+                      href={`/gallery/${encodeURIComponent(relatedAlbum.slug)}`}
+                      className="group flex flex-col sm:flex-row items-stretch sm:items-center gap-4 rounded-xl border border-[#ECE7DF] bg-[#FAF8F5] p-3 hover:border-[#C35100]/55 transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100]"
+                    >
+                      <div className="aspect-[4/3] sm:w-40 shrink-0 rounded-lg overflow-hidden bg-[#EAE4DA]">
+                        {safeAlbumCover ? (
+                          <img
+                            src={getOptimizedCloudinaryUrl(safeAlbumCover, {
+                              width: 400,
+                              height: 300,
+                              crop: 'fill',
+                            })}
+                            alt={formatTitle(relatedAlbum.title)}
+                            width={400}
+                            height={300}
+                            loading="lazy"
+                            onError={handleThumbnailError}
+                            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03] motion-reduce:transition-none motion-reduce:transform-none"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-[#8C8278]">
+                            <Images size={24} strokeWidth={1.5} aria-hidden="true" />
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="min-w-0 flex-1 py-1 space-y-1">
+                        <p className="text-[1rem] font-bold text-[#1C1917] group-hover:text-[#9A3412] transition-colors truncate">
+                          {formatTitle(relatedAlbum.title)}
+                        </p>
+                        <p className="text-[14px] text-[#57534E]">
+                          Revivez cet événement en images dans notre galerie.
+                        </p>
+                        <span className="inline-flex items-center gap-1.5 pt-1 text-[13px] font-semibold text-[#9A3412]">
+                          <span>Ouvrir l'album</span>
+                          <ArrowRight size={14} aria-hidden="true" />
+                        </span>
+                      </div>
+                    </Link>
+                  </div>
+                )}
+
+                {/* Sober Share Bar */}
+                <div className="rounded-xl border border-[#E6E0D6] bg-white p-6 space-y-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <h2 className="text-[15px] font-bold text-[#1C1917]">Partager cet événement</h2>
+                    <span aria-live="polite" className="text-[13px] font-medium text-[#9A3412]">
+                      {copied ? 'Lien copié' : ''}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2.5">
+                    <button
+                      type="button"
+                      onClick={handleCopy}
+                      className={`inline-flex items-center gap-2 min-h-[44px] px-4 rounded-lg border text-[14px] font-semibold transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100] ${
+                        copied
+                          ? 'border-[#C35100] bg-[#C35100] text-white'
+                          : 'border-[#D6CEC2] bg-[#FAF8F5] text-[#1C1917] hover:border-[#C35100] hover:text-[#9A3412]'
+                      }`}
+                    >
+                      {copied ? (
+                        <Check size={16} aria-hidden="true" />
+                      ) : (
+                        <Link2 size={16} aria-hidden="true" />
+                      )}
+                      <span>{copied ? 'Lien copié' : 'Copier le lien'}</span>
+                    </button>
+
+                    <a
+                      href={shareLinks.whatsapp}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label="Partager sur WhatsApp (ouvre un nouvel onglet)"
+                      className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-lg border border-[#D6CEC2] bg-white text-[14px] font-semibold text-[#1C1917] hover:border-[#C35100] hover:text-[#9A3412] transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100]"
+                    >
+                      WhatsApp
+                    </a>
+
+                    <a
+                      href={shareLinks.facebook}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label="Partager sur Facebook (ouvre un nouvel onglet)"
+                      className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-lg border border-[#D6CEC2] bg-white text-[14px] font-semibold text-[#1C1917] hover:border-[#C35100] hover:text-[#9A3412] transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100]"
+                    >
+                      Facebook
+                    </a>
+
+                    <a
+                      href={shareLinks.x}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label="Partager sur X (ouvre un nouvel onglet)"
+                      className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-lg border border-[#D6CEC2] bg-white text-[14px] font-semibold text-[#1C1917] hover:border-[#C35100] hover:text-[#9A3412] transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100]"
+                    >
+                      X
+                    </a>
+
+                    <button
+                      type="button"
+                      onClick={handleNativeShare}
+                      aria-label="Partager via les applications de l'appareil"
+                      className="sm:hidden inline-flex items-center gap-2 min-h-[44px] px-4 rounded-lg border border-[#D6CEC2] bg-white text-[14px] font-semibold text-[#1C1917] hover:border-[#C35100] hover:text-[#9A3412] transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100]"
+                    >
+                      <Share2 size={15} aria-hidden="true" />
+                      <span>Plus</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Practical Info Sidebar */}
+              <aside className="lg:col-span-4 lg:sticky lg:top-24">
+                <div className="rounded-xl border border-[#E6E0D6] bg-white p-6 space-y-6">
+                  <h2 className="text-[1.125rem] font-bold text-[#1C1917] pb-3 border-b border-[#ECE7DF]">
+                    Infos pratiques
+                  </h2>
+
+                  <dl className="space-y-4">
+                    <div className="flex items-start gap-3">
+                      <CalendarDays
+                        size={18}
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                        className="text-[#C35100] shrink-0 mt-0.5"
+                      />
+                      <div className="min-w-0">
+                        <dt className="text-[13px] font-semibold text-[#1C1917]">Date</dt>
+                        <dd className="mt-0.5 text-[14px] text-[#57534E] leading-snug tabular-nums">
+                          <time dateTime={event.dateIso ?? undefined}>{dateText}</time>
+                        </dd>
+                      </div>
+                    </div>
+
+                    <div className="flex items-start gap-3">
+                      <Clock
+                        size={18}
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                        className="text-[#C35100] shrink-0 mt-0.5"
+                      />
+                      <div className="min-w-0">
+                        <dt className="text-[13px] font-semibold text-[#1C1917]">Horaire</dt>
+                        <dd className="mt-0.5 text-[14px] text-[#57534E] leading-snug tabular-nums">
+                          {timeText}
+                        </dd>
+                      </div>
+                    </div>
+
+                    <div className="flex items-start gap-3">
+                      <MapPin
+                        size={18}
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                        className="text-[#C35100] shrink-0 mt-0.5"
+                      />
+                      <div className="min-w-0">
+                        <dt className="text-[13px] font-semibold text-[#1C1917]">Lieu</dt>
+                        <dd className="mt-0.5 text-[14px] text-[#57534E] leading-snug break-words">
+                          {placeText}
+                        </dd>
+                      </div>
+                    </div>
+                  </dl>
+
+                  <div className="pt-5 border-t border-[#ECE7DF] space-y-3">
+                    {isUpcomingOrOngoing ? (
+                      <>
+                        <p className="text-[14px] text-[#57534E] leading-[1.55]">
+                          Une question sur cet événement ou besoin d'un renseignement pratique ?
+                        </p>
+                        <Link
+                          href="/contact"
+                          className="inline-flex items-center justify-center gap-2 w-full min-h-[44px] px-4 rounded-lg bg-[#C35100] text-white text-[14px] font-semibold hover:bg-[#9A3412] transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100]"
+                        >
+                          <MessageCircle size={16} strokeWidth={2} aria-hidden="true" />
+                          <span>Nous contacter</span>
+                        </Link>
+                      </>
+                    ) : (
+                      <>
+                        <p className="text-[14px] text-[#57534E] leading-[1.55]">
+                          {event.status === 'cancelled'
+                            ? 'Cet événement a été annulé. Retrouvez les prochains rendez-vous dans notre agenda.'
+                            : 'Cet événement est terminé. Retrouvez les prochains rendez-vous dans notre agenda.'}
+                        </p>
+                        <Link
+                          href="/agenda"
+                          className="inline-flex items-center justify-center gap-2 w-full min-h-[44px] px-4 rounded-lg bg-[#C35100] text-white text-[14px] font-semibold hover:bg-[#9A3412] transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100]"
+                        >
+                          <CalendarDays size={16} strokeWidth={2} aria-hidden="true" />
+                          <span>Voir l'agenda</span>
+                        </Link>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </aside>
+            </div>
+
+            {/* Previous / Next Event Navigation */}
+            {(prevEvent?.slug || nextEvent?.slug) && (
+              <nav
+                aria-label="Navigation entre événements"
+                className="mt-12 pt-8 border-t border-[#E3DDD3] grid grid-cols-1 sm:grid-cols-2 gap-4"
+              >
+                {prevEvent?.slug ? (
+                  <Link
+                    href={`/evenements/${encodeURIComponent(prevEvent.slug)}`}
+                    className="group min-w-0 flex flex-col justify-center min-h-[72px] rounded-xl border border-[#E6E0D6] bg-white px-5 py-4 hover:border-[#C35100]/55 transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100]"
+                  >
+                    <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#57534E]">
+                      <ArrowLeft size={14} aria-hidden="true" />
+                      <span>Événement précédent</span>
+                    </span>
+                    <span className="mt-1 text-[1rem] font-bold text-[#1C1917] group-hover:text-[#9A3412] transition-colors truncate">
+                      {formatTitle(prevEvent.title)}
+                    </span>
+                  </Link>
+                ) : (
+                  <div className="hidden sm:block" />
+                )}
+
+                {nextEvent?.slug && (
+                  <Link
+                    href={`/evenements/${encodeURIComponent(nextEvent.slug)}`}
+                    className="group min-w-0 flex flex-col justify-center sm:items-end min-h-[72px] rounded-xl border border-[#E6E0D6] bg-white px-5 py-4 hover:border-[#C35100]/55 transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C35100]"
+                  >
+                    <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#57534E]">
+                      <span>Événement suivant</span>
+                      <ArrowRight size={14} aria-hidden="true" />
+                    </span>
+                    <span className="mt-1 text-[1rem] font-bold text-[#1C1917] group-hover:text-[#9A3412] transition-colors truncate max-w-full">
+                      {formatTitle(nextEvent.title)}
+                    </span>
+                  </Link>
+                )}
+              </nav>
+            )}
+          </div>
+        </section>
       </div>
-      <div className="space-y-1">
-        <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">{title}</p>
-        <p className="text-lg font-bold text-slate-900 leading-tight">{desc}</p>
-      </div>
-    </div>
+    </>
   )
 }
